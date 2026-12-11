@@ -1,0 +1,9 @@
+@import "tailwindcss";
+
+:root { --pixel-purple:#8e4deb; --pixel-pink:#d66c9d; --pixel-coral:#ef875d; --pixel-ink:#111318; }
+html, body { min-height:100%; background:#eceaf2; color:var(--pixel-ink); }
+html[dir="rtl"] body { font-family:Cairo, Arial, sans-serif; }
+html[dir="ltr"] body { font-family:"Plus Jakarta Sans", Arial, sans-serif; }
+button:not(:disabled), a[href], select { cursor:pointer; }
+button:disabled { cursor:not-allowed; }
+.pixel-grid { background-image:radial-gradient(rgba(142,77,235,.09) 1px,transparent 1px); background-size:18px 18px; }
