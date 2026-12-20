@@ -51,12 +51,36 @@ The current client uses the documented API envelopes (`{ requestId, data }` or
 - `GET /api/admin/customer-requests`
 - `PATCH /api/admin/customer-requests` with `expectedUpdatedAt`
 
-Products support the API's currently implemented basic creation and supported
-metadata updates. Customer requests support status and internal-note updates.
-Prices, product media, offers, taxonomy, banners, services, and settings have
-no corresponding Admin mutation endpoint in the API yet. Their dashboard
-navigation remains visible but is explicitly unavailable in live mode; it never
-simulates persistence or falls back to mock/localStorage records.
+The product editor targets the backend's LAP-92/90 contracts: Arabic-first
+creation with optional English text and server-generated SKU, followed by
+supported metadata and single-axis variant PATCH updates. The backend's create
+route accepts only basic product fields and creates them visible by default.
+New variant-enabled product creation is blocked before POST until the API has a
+verified atomic or unpublished creation path. Existing hidden products can still
+be configured through versioned variant PATCH requests. Variant publication
+remains blocked until the coordinated backend release. The deployed production
+API does not yet have these contracts; deploy the compatible API before using
+the new editor for product mutations.
+
+Existing products with a complete structured-attribute list from the Admin API
+can edit ordered Arabic name/value rows, optional English labels for newly
+resolved shared records, and product association membership through versioned
+`PATCH /api/admin/products`. The PATCH sends the complete association list only
+when attributes change. The API does not expose a global definition/value picker
+or shared-label editing endpoint. New products add attributes only after their
+basic POST, and an API that omits attribute data leaves this editor read only.
+Legacy `extraSpecs` is not returned in the Admin product DTO and is never sent
+by this editor; the backend preserves it separately.
+
+Customer requests display the inquiry-time product name, selected variant when
+present, and USD/SYP/rate snapshots. Status and internal-note updates remain
+versioned Admin API operations. Product-level price
+updates, product media changes, merchandising updates, offers, taxonomy,
+banners, services, and settings have no corresponding Admin mutation field or
+endpoint in the verified API contract. Existing media and merchandising values
+are displayed read only, and variant image overrides can select an existing
+product image. Unsupported dashboard screens remain explicitly unavailable;
+they never simulate persistence or fall back to mock/localStorage records.
 
 ## Contract synchronization
 

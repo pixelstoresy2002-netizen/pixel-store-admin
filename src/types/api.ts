@@ -9,6 +9,18 @@ export type AdminProduct = {
   category: { id: string; slug: string; name: Bilingual };
   brand: { id: string; slug: string; name: string };
   condition: ProductCondition; isActive: boolean; stockStatus: StockStatus; priceUsdCents: number;
+  variants?: {
+    enabled: boolean; axisName: string | null;
+    items: Array<{ id: string; value: string; priceUsdCents: number; stockStatus: StockStatus; imageId: string | null; imageUrl: string | null; sortOrder: number; isActive: boolean }>;
+    representative: { priceUsdCents: number | null; stockStatus: StockStatus; hasAvailableVariant: boolean } | null;
+  };
+  images?: Array<{ id: string; url: string; alt: { ar: string | null; en: string | null }; sortOrder: number }>;
+  attributes?: Array<{
+    id: string; definitionId: string; valueId: string;
+    name: { ar: string; en: string | null }; value: { ar: string; en: string | null };
+    sortOrder: number; createdAt: string; updatedAt: string;
+  }>;
+  merchandising?: { isBestSeller: boolean; isNewArrival: boolean; isFeatured: boolean; sortOrder: number };
   updatedAt: string;
 };
 export type ProductReferences = {
@@ -19,5 +31,6 @@ export type Pagination = { page: number; limit: number; total: number; totalPage
 export type AdminCustomerRequest = {
   id: string; customerName: string; customerPhone: string; note: string | null; adminNotes: string | null;
   productId: string | null; productName: Bilingual; productSku: string; usdPriceCentsSnapshot: number;
+  variant: { id: string; axisName: string; value: string } | null;
   usdRateSnapshot: number; sypPriceSnapshot: string; status: CustomerRequestStatus; createdAt: string; updatedAt: string;
 };

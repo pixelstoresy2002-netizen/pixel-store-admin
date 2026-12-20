@@ -9,7 +9,7 @@
     "start": "next start -p 3001 -H 0.0.0.0",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test src/lib/api.test.ts"
+    "test": "node --experimental-strip-types --test src/lib/api.test.ts src/lib/product-editor.test.ts src/lib/product-attributes.test.ts src/lib/request-history.test.ts"
   },
   "dependencies": {
     "better-auth": "1.7.12",

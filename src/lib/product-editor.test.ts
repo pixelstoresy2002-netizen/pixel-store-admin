@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { buildCreatePayload, buildPatchPayload, buildVariantConfiguration, draftFromProduct, emptyProductDraft, formatUsdCents, parseUsdCents, productErrorMessage, ProductSaveError, saveProductDraft, VARIANT_CREATION_UNAVAILABLE } from './product-editor.ts';
+import type { AdminProduct } from '../types/api.ts';
+
+const id = '550e8400-e29b-41d4-a716-446655440010';
+const categoryId = '550e8400-e29b-41d4-a716-446655440011';
+const brandId = '550e8400-e29b-41d4-a716-446655440012';
+const updatedAt = '2026-12-14T12:00:00.000Z';
+const product: AdminProduct = {
+  id, sku: 'LEGACY_1', slug: 'pixel-one', name: { ar: 'منتج', en: 'منتج' },
+  description: { ar: 'وصف', en: 'وصف' }, condition: 'NEW', isActive: false,
+  stockStatus: 'IN_STOCK', priceUsdCents: 12345, updatedAt,
+  category: { id: categoryId, slug: 'devices', name: { ar: 'أجهزة', en: 'Devices' } },
+  brand: { id: brandId, slug: 'pixel', name: 'Pixel' },
+  variants: { enabled: false, axisName: null, representative: null, items: [] },
+  images: [], merchandising: { isBestSeller: false, isNewArrival: false, isFeatured: false, sortOrder: 0 },
+};
+
+test('decimal USD conversion is exact, bounded, and rejects extra precision', () => {
+  for (const [text, expected] of [['0', 0], ['0.01', 1], ['1.2', 120], ['1234.56', 123456], ['1000000.00', 100_000_000]] as const) {
+    assert.equal(parseUsdCents(text), expected);
+    assert.equal(parseUsdCents(formatUsdCents(expected)), expected);
+  }
+  for (const invalid of ['', '-1', '1.234', '1e2', '1,000', '.25', '1000000.01', '9007199254740991']) {
+    assert.throws(() => parseUsdCents(invalid));
+  }
+  assert.throws(() => formatUsdCents(-1));
+  assert.throws(() => formatUsdCents(100_000_001));
+});
+
+test('create sends only permitted Arabic-first fields and generated SKU omission', () => {
+  const draft = { ...emptyProductDraft(), slug: 'pixel-one', nameAr: ' منتج ', priceUsd: '123.45', categoryId, brandId };
+  assert.deepEqual(buildCreatePayload(draft), { slug: 'pixel-one', nameAr: 'منتج', priceUsdCents: 12345, categoryId, brandId });
+  assert.deepEqual(buildCreatePayload({ ...draft, sku: 'LEGACY_1', nameEn: 'Product', descriptionAr: 'وصف', descriptionEn: 'Description' }),
+    { slug: 'pixel-one', nameAr: 'منتج', priceUsdCents: 12345, categoryId, brandId, sku: 'LEGACY_1', nameEn: 'Product', descriptionAr: 'وصف', descriptionEn: 'Description' });
+  assert.throws(() => buildCreatePayload({ ...draft, sku: 'legacy sku' }), /SKU/);
+});
+
+test('edit preserves legacy SKU, omitted translations, and optimistic version', () => {
+  const draft = draftFromProduct(product);
+  assert.equal(draft.nameEn, '');
+  assert.equal(draft.descriptionEn, '');
+  assert.equal(buildPatchPayload(product, draft), null);
+  assert.deepEqual(buildPatchPayload(product, { ...draft, clearNameEn: true, clearDescriptionEn: true }),
+    { id, expectedUpdatedAt: updatedAt, nameEn: null, descriptionEn: null });
+  assert.deepEqual(buildPatchPayload(product, { ...draft, nameAr: 'منتج جديد', stockStatus: 'ON_REQUEST' }),
+    { id, expectedUpdatedAt: updatedAt, nameAr: 'منتج جديد', stockStatus: 'ON_REQUEST' });
+  assert.throws(() => buildPatchPayload(product, { ...draft, sku: '' }), /cannot be cleared/);
+});
+
+test('edit clears an existing English translation explicitly and omits untouched values', () => {
+  const translated = { ...product, name: { ar: 'منتج', en: 'Product' }, description: { ar: 'وصف', en: 'Description' } };
+  const draft = draftFromProduct(translated);
+  assert.equal(buildPatchPayload(translated, draft), null);
+  assert.deepEqual(buildPatchPayload(translated, { ...draft, nameEn: '' }), { id, expectedUpdatedAt: updatedAt, nameEn: null });
+});
+
+test('variant serialization keeps stable IDs, archives, order, image IDs and integer cents', () => {
+  const variantId = '550e8400-e29b-41d4-a716-446655440020';
+  const imageId = '550e8400-e29b-41d4-a716-446655440021';
+  const configured: AdminProduct = { ...product, variants: { enabled: true, axisName: 'Capacity', representative: null,
+    items: [{ id: variantId, value: '64 GB', priceUsdCents: 800, stockStatus: 'IN_STOCK', imageId, imageUrl: null, sortOrder: 0, isActive: true }] } };
+  const draft = draftFromProduct(configured);
+  draft.variants = [
+    { key: 'new', value: '128 GB', priceUsd: '12.34', stockStatus: 'ON_REQUEST', imageId: '', isActive: true },
+    { ...draft.variants[0], isActive: false },
+  ];
+  const patch = buildPatchPayload(configured, draft);
+  assert.deepEqual(patch, { id, expectedUpdatedAt: updatedAt, variantConfiguration: { enabled: true, axisName: 'Capacity', variants: [
+    { value: '128 GB', priceUsdCents: 1234, stockStatus: 'ON_REQUEST', sortOrder: 0, isActive: true },
+    { id: variantId, value: '64 GB', priceUsdCents: 800, stockStatus: 'IN_STOCK', imageId, sortOrder: 1, isActive: false },
+  ] } });
+});
+
+test('disabling requires archival and sends the archived stable IDs', () => {
+  const configured: AdminProduct = { ...product, variants: { enabled: true, axisName: 'Size', representative: null,
+    items: [{ id, value: 'Large', priceUsdCents: 500, stockStatus: 'OUT_OF_STOCK', imageId: null, imageUrl: null, sortOrder: 0, isActive: true }] } };
+  const draft = draftFromProduct(configured);
+  draft.variantsEnabled = false;
+  assert.throws(() => buildVariantConfiguration(draft), /Archive every active/);
+  draft.variants[0].isActive = false;
+  assert.deepEqual(buildVariantConfiguration(draft), { enabled: false, variants: [{ id, value: 'Large', priceUsdCents: 500, stockStatus: 'OUT_OF_STOCK', imageId: null, sortOrder: 0, isActive: false }] });
+  assert.throws(() => buildPatchPayload(configured, { ...draft, isActive: true }), /separate save/);
+});
+
+test('duplicate normalized values include archived entries', () => {
+  const draft = emptyProductDraft(); draft.isActive = false; draft.variantsEnabled = true; draft.axisName = 'Size';
+  draft.variants = [
+    { key: 'a', value: '64 GB', priceUsd: '1.00', stockStatus: 'IN_STOCK', imageId: '', isActive: true },
+    { key: 'b', value: ' 64   gb ', priceUsd: '2.00', stockStatus: 'IN_STOCK', imageId: '', isActive: false },
+  ];
+  assert.throws(() => buildVariantConfiguration(draft), /Duplicate variant/);
+});
+
+test('variant publication remains disabled and older API variants fail closed', () => {
+  const draft = draftFromProduct(product); draft.variantsEnabled = true; draft.axisName = 'Size'; draft.isActive = true;
+  draft.variants = [{ key: 'a', value: 'Large', priceUsd: '1.00', stockStatus: 'IN_STOCK', imageId: '', isActive: true }];
+  assert.throws(() => buildVariantConfiguration(draft), /Hide the product/);
+  draft.isActive = false;
+  assert.throws(() => buildPatchPayload({ ...product, variants: undefined }, draft), /not released/);
+});
+
+test('backend validation and conflict errors are actionable and keep request IDs', () => {
+  const validation = Object.assign(new Error('Product fields are invalid.'), { code: 'VALIDATION_ERROR', status: 400, requestId: 'abc' });
+  assert.match(productErrorMessage(validation), /Check required names/);
+  assert.match(productErrorMessage(validation), /Request ID: abc/);
+  const conflict = Object.assign(new Error('Conflict'), { code: 'PRODUCT_CONFLICT', status: 409 });
+  assert.match(productErrorMessage(conflict), /Refresh before retrying/);
+});
+
+test('new variant product is blocked before POST or PATCH, preserving the draft', async () => {
+  const draft = { ...emptyProductDraft(), slug: 'pixel-one', nameAr: 'منتج', categoryId, brandId,
+    priceUsd: '123.45', variantsEnabled: true, isActive: false, axisName: 'Capacity',
+    variants: [{ key: 'new', value: '64 GB', priceUsd: '8.00', stockStatus: 'IN_STOCK' as const, imageId: '', isActive: true }] };
+  const mutations: string[] = [];
+  let failure: ProductSaveError | undefined;
+  try { await saveProductDraft(undefined, draft, async (method) => {
+    mutations.push(method);
+    return product;
+  }); } catch (error) { if (error instanceof ProductSaveError) failure = error; else throw error; }
+  assert.deepEqual(mutations, []);
+  assert.equal(failure?.message, VARIANT_CREATION_UNAVAILABLE);
+  assert.equal(failure?.created, false);
+  assert.equal(failure?.product, undefined);
+  assert.deepEqual(failure?.draft, draft);
+});
+
+test('existing hidden product still saves variant changes with a versioned PATCH', async () => {
+  const draft = { ...draftFromProduct(product), variantsEnabled: true, axisName: 'Size',
+    variants: [{ key: 'new', value: 'Large', priceUsd: '2.00', stockStatus: 'ON_REQUEST' as const, imageId: '', isActive: true }] };
+  const mutations: Array<{ method: string; payload: unknown }> = [];
+  await saveProductDraft(product, draft, async (method, payload) => {
+    mutations.push({ method, payload });
+    return { ...product, variants: { ...product.variants!, enabled: true, axisName: 'Size' } };
+  });
+  assert.deepEqual(mutations, [{ method: 'PATCH', payload: { id, expectedUpdatedAt: updatedAt, variantConfiguration: {
+    enabled: true, axisName: 'Size', variants: [{ value: 'Large', priceUsdCents: 200, stockStatus: 'ON_REQUEST', sortOrder: 0, isActive: true }],
+  } } }]);
+});
+
+test('simple create applies supported visibility, condition, and stock in a versioned follow-up', async () => {
+  const draft = { ...emptyProductDraft(), slug: 'pixel-one', nameAr: 'منتج', categoryId, brandId,
+    priceUsd: '9.99', isActive: false, condition: 'USED' as const, stockStatus: 'ON_REQUEST' as const };
+  const calls: unknown[] = [];
+  await saveProductDraft(undefined, draft, async (_method, payload) => {
+    calls.push(payload);
+    return calls.length === 1 ? { ...product, isActive: true, description: { ar: 'منتج', en: 'منتج' } } : product;
+  });
+  assert.deepEqual(calls[0], { slug: 'pixel-one', nameAr: 'منتج', priceUsdCents: 999, categoryId, brandId });
+  assert.deepEqual(calls[1], { id, expectedUpdatedAt: updatedAt, condition: 'USED', stockStatus: 'ON_REQUEST', isActive: false });
+});

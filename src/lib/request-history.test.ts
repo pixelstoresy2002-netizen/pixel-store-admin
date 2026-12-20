@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { ApiError, apiRequest } from './api.ts';
+import { buildRequestUpdatePayload, formatHistoricalSyp, formatHistoricalUsd, requestHistoryView } from './request-history.ts';
+import type { AdminCustomerRequest } from '../types/api.ts';
+
+const request: AdminCustomerRequest = {
+  id: '550e8400-e29b-41d4-a716-446655440010',
+  customerName: 'Ada', customerPhone: '+963900000000', note: 'Details please', adminNotes: null,
+  productId: '550e8400-e29b-41d4-a716-446655440000',
+  productName: { ar: 'منتج قديم', en: 'Old product' }, productSku: 'PXL-OLD',
+  variant: { id: '550e8400-e29b-41d4-a716-446655440001', axisName: 'Capacity', value: '128 GB' },
+  usdPriceCentsSnapshot: 120_000, usdRateSnapshot: 12_000, sypPriceSnapshot: '14400000',
+  status: 'NEW', createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-01T11:00:00.000Z',
+};
+
+test('selected variant and prices come from the historical Admin request DTO', () => {
+  assert.deepEqual(requestHistoryView(request, 'en'), {
+    productName: 'Old product',
+    variant: { id: request.variant?.id, axisName: 'Capacity', value: '128 GB' },
+    usdPrice: '$1,200.00', sypPrice: '14,400,000', exchangeRate: '12,000',
+  });
+  assert.equal(requestHistoryView(request, 'ar').productName, 'منتج قديم');
+});
+
+test('historical simple-product request keeps variant null', () => {
+  const simple = { ...request, variant: null, usdPriceCentsSnapshot: 75_000, sypPriceSnapshot: '9000000' };
+  assert.deepEqual(requestHistoryView(simple, 'en'), {
+    productName: 'Old product', variant: null, usdPrice: '$750.00', sypPrice: '9,000,000', exchangeRate: '12,000',
+  });
+});
+
+test('missing snapshot fields are omitted instead of invented', () => {
+  assert.deepEqual(requestHistoryView({ variant: null }, 'en'), {
+    productName: null, variant: null, usdPrice: null, sypPrice: null, exchangeRate: null,
+  });
+  assert.deepEqual(requestHistoryView({ productName: { ar: 'الاسم', en: '' }, usdPriceCentsSnapshot: 0 }, 'en'), {
+    productName: 'الاسم', variant: null, usdPrice: '$0.00', sypPrice: null, exchangeRate: null,
+  });
+});
+
+test('large SYP snapshots and USD cents format without floating-point conversion', () => {
+  assert.equal(formatHistoricalSyp('900719925474099312345', 'en'), '900,719,925,474,099,312,345');
+  assert.equal(formatHistoricalUsd(100_000_000, 'en'), '$1,000,000.00');
+  assert.equal(formatHistoricalUsd(2_147_483_647, 'en'), '$21,474,836.47');
+  assert.equal(formatHistoricalSyp(undefined, 'en'), null);
+});
+
+test('status and internal-note updates retain the versioned editable-only payload', () => {
+  assert.deepEqual(buildRequestUpdatePayload(request, { status: 'CONTACTED' }), {
+    id: request.id, expectedUpdatedAt: request.updatedAt, status: 'CONTACTED',
+  });
+  assert.deepEqual(buildRequestUpdatePayload(request, { adminNotes: 'Follow up tomorrow' }), {
+    id: request.id, expectedUpdatedAt: request.updatedAt, adminNotes: 'Follow up tomorrow',
+  });
+});
+
+test('central API client preserves protected request errors and request IDs', async (context) => {
+  context.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({
+    requestId: 'conflict-request-id', error: { code: 'REQUEST_CONFLICT', message: 'Customer request changed. Refresh and try again.' },
+  }), { status: 409, headers: { 'content-type': 'application/json' } }));
+  await assert.rejects(apiRequest('/api/admin/customer-requests', { method: 'PATCH' }), (error: unknown) => {
+    assert.ok(error instanceof ApiError);
+    assert.equal(error.status, 409);
+    assert.equal(error.code, 'REQUEST_CONFLICT');
+    assert.equal(error.requestId, 'conflict-request-id');
+    return true;
+  });
+});
