@@ -226,7 +226,7 @@ export function buildPatchPayload(product: AdminProduct, draft: ProductDraft): P
     if (!product.variants) throw new ProductEditorError('This API has not released variant editing yet. Refresh after the backend deployment.');
     patch.variantConfiguration = buildVariantConfiguration(draft);
   }
-  if (attributesChanged(product, draft)) patch.attributeConfiguration = buildAttributeConfiguration(product, draft);
+  if (attributesChanged(product, draft)) throw new ProductEditorError('Attribute editing is unavailable until the API documents shared-record resolution and preservation of existing extraSpecs.');
   if (draft.variantsEnabled && draft.isActive) throw new ProductEditorError('Variant-enabled products cannot be published until the backend release.');
   if (product.variants?.enabled && !draft.variantsEnabled && draft.isActive) throw new ProductEditorError('Save the archived and disabled variants while hidden. Publish the simple product in a separate save.');
   return Object.keys(patch).length > 2 ? patch : null;
@@ -239,7 +239,7 @@ export function productErrorMessage(error: unknown): string {
     VALIDATION_ERROR: 'The API rejected the product fields. Check required names, attributes, identifiers, prices, and whether the new API is deployed.',
     INVALID_VARIANT: 'The API rejected variant values or IDs. Refresh the product and check for duplicates.',
     INVALID_VARIANT_IMAGE: 'The selected variant image no longer belongs to this product. Refresh and choose another image.',
-    INVALID_ATTRIBUTE: 'The API rejected an attribute association ID. Refresh the product before retrying.',
+    INVALID_ATTRIBUTE: 'The API rejected the attributes. Refresh the product and review the returned error before retrying.',
     INVALID_REFERENCE: 'The category or brand is missing or inactive. Refresh the list and choose an active one.',
     PRODUCT_CONFLICT: 'This product changed, or its SKU/slug is already used. Refresh before retrying.',
     VARIANT_DISABLE_CONFLICT: 'Archive every active variant before disabling the axis.',

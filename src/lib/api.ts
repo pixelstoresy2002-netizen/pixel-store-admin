@@ -15,6 +15,11 @@ export class ApiError extends Error {
   }
 }
 
+/** A forbidden operation does not establish that the authentication session is invalid. */
+export function invalidatesSession(status: number): boolean {
+  return status === 401;
+}
+
 export async function apiRequest<T>(path: string, init: RequestInit = {}, signal?: AbortSignal): Promise<{ data: T; requestId?: string }> {
   let response: Response;
   try {
@@ -32,7 +37,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}, signal
   try { body = await response.json() as ApiEnvelope<T>; } catch { throw new ApiError('The API returned an invalid response.', response.status, response.headers.get('x-request-id') ?? undefined); }
   const requestId = body.requestId ?? response.headers.get('x-request-id') ?? undefined;
   if (!response.ok || body.data === undefined) {
-    if ((response.status === 401 || response.status === 403) && typeof window !== 'undefined') {
+    if (invalidatesSession(response.status) && typeof window !== 'undefined') {
       window.dispatchEvent(new Event('pixel-store-admin-session-invalid'));
     }
     throw new ApiError(body.error?.message || 'The API request failed.', response.status, requestId, body.error?.code);

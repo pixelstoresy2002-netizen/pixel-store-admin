@@ -3,6 +3,21 @@ export type ProductCondition = 'NEW' | 'USED';
 export type StockStatus = 'IN_STOCK' | 'OUT_OF_STOCK' | 'ON_REQUEST';
 export type CustomerRequestStatus = 'NEW' | 'CONTACTED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
 export type Bilingual = { ar: string; en: string };
+export type PublicService = {
+  id: string; slug: string; name: Bilingual; shortDescription: Bilingual; description: Bilingual;
+  highlights: unknown; workflowSteps: unknown; isFeatured: boolean;
+  images: Array<{ url: string; alt: Bilingual; sortOrder: number }>;
+};
+export type PublicBanner = {
+  id: string; kind: 'HERO' | 'PROMO'; title: Bilingual; subtitle: Bilingual;
+  imageUrl: string; destinationUrl: string | null; destinationLabel: Bilingual;
+};
+export type PublicOffer = {
+  id: string; title: Bilingual; description: Bilingual;
+  priceUsdCents: number; basePriceUsdCents: number; savingsUsdCents: number;
+  startsAt: string; endsAt: string;
+  product: { id: string; slug: string; sku: string; name: Bilingual };
+};
 
 export type AdminProduct = {
   id: string; sku: string; slug: string; name: Bilingual; description: Bilingual;

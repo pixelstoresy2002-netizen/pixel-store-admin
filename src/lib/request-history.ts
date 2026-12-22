@@ -1,4 +1,5 @@
 import type { AdminCustomerRequest, Language } from '../types/api.ts';
+import { queryString } from './api.ts';
 
 type HistoricalFields = Partial<Pick<AdminCustomerRequest,
   'productName' | 'variant' | 'usdPriceCentsSnapshot' | 'usdRateSnapshot' | 'sypPriceSnapshot'>>;
@@ -46,4 +47,20 @@ export function buildRequestUpdatePayload(
   patch: Partial<Pick<AdminCustomerRequest, 'status' | 'adminNotes'>>,
 ) {
   return { id: request.id, expectedUpdatedAt: request.updatedAt, ...patch };
+}
+
+export function requestListQuery(page: number, search: string, status: AdminCustomerRequest['status'] | ''): string {
+  return queryString({ page, limit: 20, q: search.trim() || undefined, status: status || undefined });
+}
+
+export function hasRequestFilters(search: string, status: AdminCustomerRequest['status'] | ''): boolean {
+  return search !== '' || status !== '';
+}
+
+export function requestDraftPayload(request: AdminCustomerRequest, status: AdminCustomerRequest['status'], notes: string) {
+  if (notes.length > 2000) throw new Error('NOTES_TOO_LONG');
+  const patch: Partial<Pick<AdminCustomerRequest, 'status' | 'adminNotes'>> = {};
+  if (status !== request.status) patch.status = status;
+  if (notes !== (request.adminNotes ?? '')) patch.adminNotes = notes === '' ? null : notes;
+  return Object.keys(patch).length ? buildRequestUpdatePayload(request, patch) : null;
 }

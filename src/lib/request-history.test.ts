@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { ApiError, apiRequest } from './api.ts';
-import { buildRequestUpdatePayload, formatHistoricalSyp, formatHistoricalUsd, requestHistoryView } from './request-history.ts';
+import { buildRequestUpdatePayload, formatHistoricalSyp, formatHistoricalUsd, hasRequestFilters, requestDraftPayload, requestHistoryView, requestListQuery } from './request-history.ts';
 import type { AdminCustomerRequest } from '../types/api.ts';
 
 const request: AdminCustomerRequest = {
@@ -54,6 +54,21 @@ test('status and internal-note updates retain the versioned editable-only payloa
   assert.deepEqual(buildRequestUpdatePayload(request, { adminNotes: 'Follow up tomorrow' }), {
     id: request.id, expectedUpdatedAt: request.updatedAt, adminNotes: 'Follow up tomorrow',
   });
+});
+
+test('request filters send only documented parameters', () => {
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(requestListQuery(2, '  Ada  ', 'NEW'))), { page: '2', limit: '20', q: 'Ada', status: 'NEW' });
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(requestListQuery(1, ' ', ''))), { page: '1', limit: '20' });
+  assert.equal(hasRequestFilters('', ''), false);
+  assert.equal(hasRequestFilters('', 'NEW'), true);
+  assert.equal(hasRequestFilters('Ada', ''), true);
+});
+
+test('one versioned update combines changes and leaves historical snapshots out', () => {
+  assert.equal(requestDraftPayload(request, request.status, ''), null);
+  assert.deepEqual(requestDraftPayload(request, 'CONTACTED', 'Call tomorrow'), { id: request.id, expectedUpdatedAt: request.updatedAt, status: 'CONTACTED', adminNotes: 'Call tomorrow' });
+  assert.deepEqual(requestDraftPayload({ ...request, adminNotes: 'Old' }, request.status, ''), { id: request.id, expectedUpdatedAt: request.updatedAt, adminNotes: null });
+  assert.throws(() => requestDraftPayload(request, request.status, 'x'.repeat(2001)), /NOTES_TOO_LONG/);
 });
 
 test('central API client preserves protected request errors and request IDs', async (context) => {

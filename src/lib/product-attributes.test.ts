@@ -47,12 +47,11 @@ test('attribute PATCH sends the complete ordered association list and keeps exis
     { ...draft.attributes[0], valueAr: 'سلكي', valueEn: 'Wired' },
     { key: 'new', nameAr: 'الذاكرة', nameEn: 'Memory', valueAr: '16 غيغابايت', valueEn: '16 GB' },
   ];
-  assert.deepEqual(buildPatchPayload(product, draft), { id, expectedUpdatedAt: updatedAt,
-    attributeConfiguration: { items: [
+  assert.deepEqual(buildAttributeConfiguration(product, draft), { items: [
       { id: secondAssociationId, nameAr: 'الواجهة', valueAr: 'USB 3.2', sortOrder: 0 },
       { id: associationId, nameAr: 'الاتصال', nameEn: 'Connectivity', valueAr: 'سلكي', valueEn: 'Wired', sortOrder: 1 },
       { nameAr: 'الذاكرة', nameEn: 'Memory', valueAr: '16 غيغابايت', valueEn: '16 GB', sortOrder: 2 },
-    ] } });
+    ] });
 });
 
 test('removing an association omits its ID and never sends definition/value CRUD fields', () => {
@@ -61,9 +60,7 @@ test('removing an association omits its ID and never sends definition/value CRUD
   assert.deepEqual(buildAttributeConfiguration(product, draft), {
     items: [{ id: secondAssociationId, nameAr: 'الواجهة', valueAr: 'USB 3.2', sortOrder: 0 }],
   });
-  assert.deepEqual(buildPatchPayload(product, { ...draft, attributes: [] }), {
-    id, expectedUpdatedAt: updatedAt, attributeConfiguration: { items: [] },
-  });
+  assert.deepEqual(buildAttributeConfiguration(product, { ...draft, attributes: [] }), { items: [] });
 });
 
 test('required values, lengths, duplicate names, and foreign IDs fail before persistence', () => {
@@ -105,28 +102,25 @@ test('older API or malformed attribute references remain read-only without block
   assert.equal(draft.attributes.length, 0);
   assert.deepEqual(buildPatchPayload(legacy, { ...draft, nameAr: 'منتج جديد' }), { id, expectedUpdatedAt: updatedAt, nameAr: 'منتج جديد' });
   draft.attributes.push({ key: 'new', nameAr: 'الذاكرة', nameEn: '', valueAr: '16', valueEn: '' });
-  assert.throws(() => buildPatchPayload(legacy, draft), /did not return structured attributes/);
+  assert.throws(() => buildPatchPayload(legacy, draft), /Attribute editing is unavailable/);
   const malformed = { ...product, attributes: [{ ...attribute, definitionId: 'bad-id' }] };
   assert.equal(attributeSourceStatus(malformed), 'malformed');
   assert.deepEqual(buildPatchPayload(malformed, { ...draftFromProduct(malformed), nameAr: 'منتج جديد' }), { id, expectedUpdatedAt: updatedAt, nameAr: 'منتج جديد' });
   assert.throws(() => buildAttributeConfiguration(malformed, draft), /incomplete attribute IDs/);
 });
 
-test('attribute-only updates preserve variants, pricing, visibility, and expectedUpdatedAt', async () => {
+test('attribute changes are blocked before mutation when preservation semantics are undocumented', async () => {
   const variant = { id: '550e8400-e29b-41d4-a716-446655440030', value: '64 GB', priceUsdCents: 800,
     stockStatus: 'IN_STOCK' as const, imageId: null, imageUrl: null, sortOrder: 0, isActive: true };
-  const configured: AdminProduct = { ...product, variants: { enabled: true, axisName: 'Capacity', representative: null, items: [variant] } };
+  const configured = { ...product, extraSpecs: { legacy: 'keep' }, variants: { enabled: true, axisName: 'Capacity', representative: null, items: [variant] } };
   const draft = draftFromProduct(configured);
   draft.attributes[0].valueAr = 'سلكي'; draft.attributes[0].valueEn = 'Wired';
-  const payload = buildPatchPayload(configured, draft);
-  assert.equal(payload?.expectedUpdatedAt, updatedAt);
-  assert.equal(payload?.variantConfiguration, undefined);
-  assert.equal(payload?.isActive, undefined);
-  assert.equal(payload?.stockStatus, undefined);
-  const calls: Array<{ method: string; payload: unknown }> = [];
-  await saveProductDraft(configured, draft, async (method, body) => { calls.push({ method, payload: body }); return configured; });
-  assert.deepEqual(calls, [{ method: 'PATCH', payload }]);
+  assert.throws(() => buildPatchPayload(configured, draft), /extraSpecs/);
+  let calls = 0;
+  await assert.rejects(saveProductDraft(configured, draft, async () => { calls++; return configured; }), /extraSpecs/);
+  assert.equal(calls, 0);
   assert.deepEqual(configured.variants?.items, [variant]);
+  assert.deepEqual(configured.extraSpecs, { legacy: 'keep' });
 });
 
 test('new-product attributes are blocked before POST; API validation and conflicts remain actionable', async () => {
@@ -134,11 +128,11 @@ test('new-product attributes are blocked before POST; API validation and conflic
   let mutations = 0;
   await assert.rejects(saveProductDraft(undefined, draft, async () => { mutations++; return product; }), ProductSaveError);
   assert.equal(mutations, 0);
-  assert.match(productErrorMessage(Object.assign(new Error('Invalid attribute'), { code: 'INVALID_ATTRIBUTE', status: 400 })), /Refresh the product/);
+  assert.match(productErrorMessage(Object.assign(new Error('Invalid attribute'), { code: 'INVALID_ATTRIBUTE', status: 400 })), /rejected the attributes/);
   assert.match(productErrorMessage(Object.assign(new Error('Conflict'), { code: 'PRODUCT_CONFLICT', status: 409 })), /Refresh before retrying/);
 });
 
-test('an attribute API failure keeps the unsaved rows and returned request ID', async () => {
+test('blocked attribute changes keep the unsaved rows without calling the API', async () => {
   const draft = draftFromProduct(product);
   draft.attributes[0].valueAr = 'سلكي';
   draft.attributes[0].valueEn = 'Wired';
@@ -148,8 +142,16 @@ test('an attribute API failure keeps the unsaved rows and returned request ID', 
     mutations++;
     throw Object.assign(new Error('Attribute association identifiers are invalid.'), { code: 'INVALID_ATTRIBUTE', status: 400, requestId: 'attribute-request-id' });
   }); } catch (error) { if (error instanceof ProductSaveError) failure = error; else throw error; }
-  assert.equal(mutations, 1);
+  assert.equal(mutations, 0);
   assert.deepEqual(failure?.draft, draft);
   assert.equal(failure?.product, product);
-  assert.match(failure?.message ?? '', /Request ID: attribute-request-id/);
+  assert.match(failure?.message ?? '', /Attribute editing is unavailable/);
+});
+
+test('attribute serializer enforces the documented 40-item limit', () => {
+  const draft = draftFromProduct(product);
+  draft.attributes = Array.from({ length: 40 }, (_, i) => ({ key: String(i), nameAr: `اسم ${i}`, nameEn: '', valueAr: 'قيمة', valueEn: '' }));
+  assert.equal(buildAttributeConfiguration(product, draft).items.length, 40);
+  draft.attributes.push({ key: '41', nameAr: 'آخر', nameEn: '', valueAr: 'قيمة', valueEn: '' });
+  assert.throws(() => buildAttributeConfiguration(product, draft), /at most 40/);
 });

@@ -30,15 +30,16 @@ This app creates a Better Auth browser client against `NEXT_PUBLIC_API_BASE_URL`
 and sends all API requests with `credentials: 'include'`. It performs client
 session checks only; protected API calls remain the authorization authority.
 No tokens or session state are stored in localStorage, and this app does not
-attempt server-side cookie inspection. A 401 or 403 from a protected API call
-returns the user to the login presentation; the API still determines whether a
-new session is authorized.
+attempt server-side cookie inspection. A 401 from a protected API call returns
+the user to the login presentation. A 403 is shown as an API error instead of
+being treated as a missing session; the API remains the authorization authority.
 
-For local development use one hostname consistently. `localhost` and
-`127.0.0.1` are different sites, so mixing them can prevent the API's
-`SameSite=Lax` session cookie from being sent. The deployed Admin and API are
-sibling subdomains under the same site; exact configured API CORS/trusted Admin
-origins are still required.
+`http://localhost:3001` and `https://api.pixelstoreonline.com` are cross-site.
+A `SameSite=Lax` cookie cannot accompany cross-site fetch requests; a cross-site
+session requires an appropriately scoped `SameSite=None; Secure` cookie and a
+browser that permits it. Browser third-party cookie restrictions can still block
+it. The deployed Admin and API are sibling subdomains under the same site. Exact
+Admin origins must also be allowed by API CORS and Better Auth's trusted origins.
 
 ## Live operations
 
