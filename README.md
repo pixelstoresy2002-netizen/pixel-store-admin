@@ -51,37 +51,37 @@ The current client uses the documented API envelopes (`{ requestId, data }` or
 - `PATCH /api/admin/products` with `expectedUpdatedAt`
 - `GET /api/admin/customer-requests`
 - `PATCH /api/admin/customer-requests` with `expectedUpdatedAt`
+- `GET /api/version` to verify the configured build before newly integrated writes
+- `GET`, `POST`, `PATCH /api/admin/taxonomy/{kind}`
+- `GET`, `POST /api/admin/media`
+- `GET`, `POST`, `PATCH /api/admin/{offers,banners,services}`
+- `GET`, `PATCH /api/admin/settings` and `GET /api/admin/analytics`
 
 The product editor targets the backend's LAP-92/90 contracts: Arabic-first
 creation with optional English text and server-generated SKU, followed by
-supported metadata and single-axis variant PATCH updates. The backend's create
-route accepts only basic product fields and creates them visible by default.
-New variant-enabled product creation is blocked before POST until the API has a
-verified atomic or unpublished creation path. Existing hidden products can still
-be configured through versioned variant PATCH requests. Variant publication
-remains blocked until the coordinated backend release. The deployed production
-API does not yet have these contracts; deploy the compatible API before using
-the new editor for product mutations.
+supported metadata and single-axis variant PATCH updates. Creating a variant
+product uses one atomic POST, after checking the configured API's published
+OpenAPI contract; an unavailable or incompatible specification blocks the
+operation before mutation. Existing hidden products use versioned variant PATCH
+requests. Variant publication remains blocked until the coordinated backend release.
 
-Existing products with a complete structured-attribute list from the Admin API
-can edit ordered Arabic name/value rows, optional English labels for newly
-resolved shared records, and product association membership through versioned
-`PATCH /api/admin/products`. The PATCH sends the complete association list only
-when attributes change. The API does not expose a global definition/value picker
-or shared-label editing endpoint. New products add attributes only after their
-basic POST, and an API that omits attribute data leaves this editor read only.
-Legacy `extraSpecs` is not returned in the Admin product DTO and is never sent
-by this editor; the backend preserves it separately.
+Existing products with complete structured attributes can prepare ordered
+association changes, select canonical definition/value pairs or enter explicit
+text with a `createMissing` choice. New products add attributes after their
+basic POST. Before an attribute write the client checks `/api/version` on the
+configured API and requires the verified MVP commit. The backend owner confirms
+that this release preserves legacy `extraSpecs` and omitted variants.
+The versioned PATCH replaces associations only when attributes change.
 
 Customer requests display the inquiry-time product name, selected variant when
 present, and USD/SYP/rate snapshots. Status and internal-note updates remain
-versioned Admin API operations. Product-level price
-updates, product media changes, merchandising updates, offers, taxonomy,
-banners, services, and settings have no corresponding Admin mutation field or
-endpoint in the verified API contract. Existing media and merchandising values
-are displayed read only, and variant image overrides can select an existing
-product image. Unsupported dashboard screens remain explicitly unavailable;
-they never simulate persistence or fall back to mock/localStorage records.
+versioned Admin API operations. Product price, merchandising, laptop specs,
+tag associations and galleries use versioned product PATCH updates. Admin
+management screens use the documented taxonomy, offers, banners, services,
+settings, media and analytics endpoints. A managed image must be READY before
+attachment; PENDING uploads need manual reconciliation. Newly integrated writes
+fail closed if the configured backend build cannot be verified. Variant
+publication remains restricted until its effective backend flag is known.
 
 ## Contract synchronization
 

@@ -33,14 +33,26 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}, signal
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
     throw new ApiError('The API could not be reached.', 0);
   }
-  let body: ApiEnvelope<T>;
-  try { body = await response.json() as ApiEnvelope<T>; } catch { throw new ApiError('The API returned an invalid response.', response.status, response.headers.get('x-request-id') ?? undefined); }
-  const requestId = body.requestId ?? response.headers.get('x-request-id') ?? undefined;
+  if (invalidatesSession(response.status) && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('pixel-store-admin-session-invalid'));
+  }
+  const headerRequestId = response.headers.get('x-request-id') ?? undefined;
+  let parsed: unknown;
+  try { parsed = await response.json(); } catch { throw new ApiError('The API returned an invalid response.', response.status, headerRequestId); }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new ApiError('The API returned an invalid response.', response.status, headerRequestId);
+  }
+  const envelope = parsed as Record<string, unknown>;
+  const requestId = typeof envelope.requestId === 'string' ? envelope.requestId : headerRequestId;
+  if ((envelope.requestId !== undefined && typeof envelope.requestId !== 'string') ||
+      (envelope.error !== undefined && (envelope.error === null || typeof envelope.error !== 'object' || Array.isArray(envelope.error)))) {
+    throw new ApiError('The API returned an invalid response.', response.status, requestId);
+  }
+  const body = envelope as ApiEnvelope<T>;
+  const message = typeof body.error?.message === 'string' ? body.error.message : undefined;
+  const code = typeof body.error?.code === 'string' ? body.error.code : undefined;
   if (!response.ok || body.data === undefined) {
-    if (invalidatesSession(response.status) && typeof window !== 'undefined') {
-      window.dispatchEvent(new Event('pixel-store-admin-session-invalid'));
-    }
-    throw new ApiError(body.error?.message || 'The API request failed.', response.status, requestId, body.error?.code);
+    throw new ApiError(message || 'The API request failed.', response.status, requestId, code);
   }
   return { data: body.data, requestId };
 }

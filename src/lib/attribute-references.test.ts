@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { ApiError } from './api.ts';
+import { fetchAttributeReferences, InvalidAttributeReferences, normalizeAttributeReferences } from './attribute-references.ts';
+
+const item = { definitionId: 'definition-id', valueId: 'value-id', name: { ar: 'الاتصال', en: null }, value: { ar: 'لاسلكي', en: 'Wireless' } };
+const data = { items: [item], pagination: { page: 2, limit: 50, total: 51, totalPages: 2 } };
+
+test('canonical pairs preserve IDs and nullable translations', () => {
+  assert.deepEqual(normalizeAttributeReferences(data), data);
+  assert.deepEqual(normalizeAttributeReferences({ items: [], pagination: { page: 1, limit: 50, total: 0, totalPages: 0 } }).items, []);
+});
+
+test('incomplete references and invalid pagination are rejected', () => {
+  for (const value of [null, {}, { ...data, items: null }, { ...data, items: [{ ...item, valueId: undefined }] },
+    { ...data, items: [{ ...item, name: { ar: 'الاسم' } }] }, { ...data, pagination: { ...data.pagination, limit: 51 } },
+    { ...data, pagination: { ...data.pagination, page: 0 } }]) assert.throws(() => normalizeAttributeReferences(value), InvalidAttributeReferences);
+});
+
+test('protected paginated read preserves errors and supports a retry', async (context) => {
+  let calls = 0;
+  const mock = context.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    return calls === 1 ? new Response(JSON.stringify({ requestId: 'req', error: { code: 'ADMIN_ACCESS_DENIED', message: 'Denied' } }), { status: 403 }) : new Response(JSON.stringify({ data }), { status: 200 });
+  });
+  await assert.rejects(fetchAttributeReferences(2), (error: unknown) => error instanceof ApiError && error.status === 403 && error.requestId === 'req');
+  assert.deepEqual(await fetchAttributeReferences(2), data);
+  assert.match(String(mock.mock.calls[1].arguments[0]), /\/api\/admin\/attributes\?page=2&limit=50$/);
+  assert.equal(mock.mock.calls[1].arguments[1]?.credentials, 'include');
+  await assert.rejects(fetchAttributeReferences(0), InvalidAttributeReferences);
+  assert.equal(calls, 2);
+});

@@ -1,4 +1,5 @@
 import type { AdminProduct, StockStatus } from '../types/api.ts';
+import { hydrateGallery, serializeGallery, type GalleryDraft, type GalleryItem } from './gallery.ts';
 
 const MAX_CENTS = 100_000_000n;
 const SKU = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -9,7 +10,8 @@ const normalizeAttribute = (value: string) => normalizeValue(value);
 
 export class ProductEditorError extends Error {}
 
-export const VARIANT_CREATION_UNAVAILABLE = 'Creating a new product with variants is unavailable. The API creates products visible by default and cannot create a hidden variant product in one request. Create a simple product, or edit an existing hidden product.';
+export const VARIANT_CREATION_UNAVAILABLE = 'Atomic variant creation could not be verified for the configured API. Retry when its published contract is available.';
+export const ATTRIBUTE_WRITE_UNAVAILABLE = 'Attribute editing is unavailable until the configured API deployment is verified to preserve existing extraSpecs.';
 
 export function parseUsdCents(input: string): number {
   const value = input.trim();
@@ -40,30 +42,40 @@ export type ProductDraft = {
   stockStatus: StockStatus; isActive: boolean; variantsEnabled: boolean; axisName: string;
   variants: VariantDraft[];
   attributes: AttributeDraft[];
+  attributeCreateMissing?: boolean;
+  gallery?: GalleryDraft[];
+  useCaseTagIds?: string[];
+  merchandising?: { isFeatured: boolean; isBestSeller: boolean; isNewArrival: boolean; sortOrder: string };
+  laptopSpecs?: { processor: string | null; memory: string | null; storage: string | null; display: string | null } | null;
 };
 
 export type ProductCreatePayload = {
   slug: string; nameAr: string; priceUsdCents: number; categoryId: string; brandId: string;
   sku?: string; nameEn?: string; descriptionAr?: string; descriptionEn?: string;
+  variantConfiguration?: { enabled: true; axisName: string; variants: Array<Omit<VariantValuePayload, 'id' | 'imageId'>> };
 };
 export type VariantValuePayload = { id?: string; value: string; priceUsdCents: number; stockStatus: StockStatus; imageId?: string | null; sortOrder: number; isActive: boolean };
 export type VariantConfigurationPayload =
   | { enabled: true; axisName: string; variants: VariantValuePayload[] }
   | { enabled: false; variants: VariantValuePayload[] };
-export type AttributeValuePayload = { id?: string; nameAr: string; nameEn?: string; valueAr: string; valueEn?: string; sortOrder: number };
-export type AttributeConfigurationPayload = { items: AttributeValuePayload[] };
+export type AttributeValuePayload = { id?: string; nameAr: string; nameEn?: string; valueAr: string; valueEn?: string; sortOrder: number } | { id?: string; definitionId: string; valueId: string; sortOrder: number };
+export type AttributeConfigurationPayload = { items: AttributeValuePayload[]; createMissing: boolean };
 export type ProductPatchPayload = {
   id: string; expectedUpdatedAt: string; sku?: string; slug?: string; nameAr?: string;
   nameEn?: string | null; descriptionAr?: string; descriptionEn?: string | null;
-  condition?: 'NEW' | 'USED'; stockStatus?: StockStatus; isActive?: boolean;
+  condition?: 'NEW' | 'USED'; stockStatus?: StockStatus; priceUsdCents?: number; isActive?: boolean;
   categoryId?: string; brandId?: string; variantConfiguration?: VariantConfigurationPayload;
   attributeConfiguration?: AttributeConfigurationPayload;
+  galleryConfiguration?: { items: GalleryItem[] };
+  useCaseTagIds?: string[];
+  isFeatured?: boolean; isBestSeller?: boolean; isNewArrival?: boolean; sortOrder?: number;
+  laptopSpecs?: Partial<{ processor: string | null; memory: string | null; storage: string | null; display: string | null }> | null;
 };
 
 export function emptyProductDraft(): ProductDraft {
   return { sku: '', slug: '', nameAr: '', nameEn: '', descriptionAr: '', descriptionEn: '', clearNameEn: false, clearDescriptionEn: false, priceUsd: '',
     categoryId: '', brandId: '', condition: 'NEW', stockStatus: 'IN_STOCK', isActive: true,
-    variantsEnabled: false, axisName: '', variants: [], attributes: [] };
+    variantsEnabled: false, axisName: '', variants: [], attributes: [], attributeCreateMissing: false };
 }
 
 /** The Admin DTO must include the complete list and stable IDs before we can
@@ -109,6 +121,10 @@ export function draftFromProduct(product: AdminProduct): ProductDraft {
       key: item.id, id: item.id, definitionId: item.definitionId, valueId: item.valueId,
       nameAr: item.name.ar, nameEn: item.name.en ?? '', valueAr: item.value.ar, valueEn: item.value.en ?? '',
     })) : [],
+    gallery: hydrateGallery(product.images),
+    useCaseTagIds: Array.isArray(product.useCaseTags) && product.useCaseTags.length <= 20 && product.useCaseTags.every((tag) => tag && typeof tag.id === 'string' && UUID.test(tag.id)) && new Set(product.useCaseTags.map((tag) => tag.id)).size === product.useCaseTags.length ? product.useCaseTags.map((tag) => tag.id) : undefined,
+    merchandising: product.merchandising && typeof product.merchandising.isFeatured === 'boolean' && typeof product.merchandising.isBestSeller === 'boolean' && typeof product.merchandising.isNewArrival === 'boolean' && Number.isInteger(product.merchandising.sortOrder) && product.merchandising.sortOrder >= 0 && product.merchandising.sortOrder <= 10000 ? { isFeatured: product.merchandising.isFeatured, isBestSeller: product.merchandising.isBestSeller, isNewArrival: product.merchandising.isNewArrival, sortOrder: String(product.merchandising.sortOrder) } : undefined,
+    laptopSpecs: product.laptopSpecs === null ? null : product.laptopSpecs && (['processor', 'memory', 'storage', 'display'] as const).every((key) => product.laptopSpecs?.[key] === null || typeof product.laptopSpecs?.[key] === 'string') ? { ...product.laptopSpecs } : undefined,
   };
 }
 
@@ -173,12 +189,12 @@ export function buildAttributeConfiguration(product: AdminProduct, draft: Produc
   const existing = new Map(product.attributes!.map((item) => [item.id, item]));
   const seenIds = new Set<string>();
   const seenNames = new Set<string>();
+  const seenDefinitions = new Set<string>();
   const items = draft.attributes.map((attribute, sortOrder) => {
     if (attribute.id && (seenIds.has(attribute.id) || !existing.has(attribute.id))) throw new ProductEditorError('An attribute association ID is duplicated or no longer belongs to this product. Refresh before saving.');
     if (attribute.id) seenIds.add(attribute.id);
     const original = attribute.id ? existing.get(attribute.id) : undefined;
-    if (original && (attribute.definitionId !== original.definitionId || attribute.valueId !== original.valueId)) throw new ProductEditorError('Attribute reference IDs changed. Refresh before saving.');
-    if (!attribute.id && (attribute.definitionId || attribute.valueId)) throw new ProductEditorError('New attributes cannot supply reference IDs.');
+    if (original && attribute.definitionId !== original.definitionId) throw new ProductEditorError('Attribute reference IDs changed. Refresh before saving.');
     const nameAr = required(attribute.nameAr, 'Arabic attribute name', 80).replace(/\s+/gu, ' ');
     const valueAr = required(attribute.valueAr, 'Arabic attribute value', 160).replace(/\s+/gu, ' ');
     const nameEn = optional(attribute.nameEn, 'English attribute name', 80);
@@ -186,12 +202,18 @@ export function buildAttributeConfiguration(product: AdminProduct, draft: Produc
     const normalizedName = normalizeAttribute(nameAr);
     if (seenNames.has(normalizedName)) throw new ProductEditorError(`Duplicate attribute name: ${nameAr}. Each product can use a definition once.`);
     seenNames.add(normalizedName);
-    if (original && normalizeAttribute(nameAr) === normalizeAttribute(original.name.ar) && (nameEn ?? '') !== (original.name.en ?? '')) throw new ProductEditorError('An existing shared definition’s English label cannot be changed here. Change its Arabic name or leave the English label as returned.');
-    if (original && normalizeAttribute(valueAr) === normalizeAttribute(original.value.ar) && (valueEn ?? '') !== (original.value.en ?? '')) throw new ProductEditorError('An existing shared value’s English label cannot be changed here. Change its Arabic value or leave the English label as returned.');
+    if (attribute.definitionId || attribute.valueId) {
+      if (!attribute.definitionId || !UUID.test(attribute.definitionId) || !attribute.valueId || !UUID.test(attribute.valueId)) throw new ProductEditorError('Select a valid attribute definition and value.');
+      if (seenDefinitions.has(attribute.definitionId)) throw new ProductEditorError('Each attribute definition can be used only once.');
+      seenDefinitions.add(attribute.definitionId);
+      if (original && (attribute.nameAr !== original.name.ar || attribute.nameEn !== (original.name.en ?? '') || (attribute.valueId === original.valueId && (attribute.valueAr !== original.value.ar || attribute.valueEn !== (original.value.en ?? ''))))) throw new ProductEditorError('Existing canonical labels cannot be edited. Remove the association and select another value.');
+      return { ...(attribute.id ? { id: attribute.id } : {}), definitionId: attribute.definitionId, valueId: attribute.valueId, sortOrder };
+    }
+    if (attribute.id) throw new ProductEditorError('Existing associations must retain their reference IDs.');
     return { ...(attribute.id ? { id: attribute.id } : {}), nameAr, ...(nameEn ? { nameEn } : {}),
       valueAr, ...(valueEn ? { valueEn } : {}), sortOrder };
   });
-  return { items };
+  return { items, createMissing: draft.attributeCreateMissing === true };
 }
 
 function attributesChanged(product: AdminProduct, draft: ProductDraft): boolean {
@@ -217,6 +239,11 @@ export function buildPatchPayload(product: AdminProduct, draft: ProductDraft): P
   if (draft.clearDescriptionEn || (descriptionEn ?? '') !== originalDescriptionEn) patch.descriptionEn = draft.clearDescriptionEn ? null : descriptionEn ?? null;
   if (draft.condition !== product.condition) patch.condition = draft.condition;
   if (draft.stockStatus !== product.stockStatus && !draft.variantsEnabled) patch.stockStatus = draft.stockStatus;
+  const priceUsdCents = parseUsdCents(draft.priceUsd);
+  if (priceUsdCents !== product.priceUsdCents) {
+    if (draft.variantsEnabled || product.variants?.enabled) throw new ProductEditorError('Product price cannot be changed while variants are enabled.');
+    patch.priceUsdCents = priceUsdCents;
+  }
   if (draft.isActive !== product.isActive) patch.isActive = draft.isActive;
   if (draft.categoryId !== product.category.id) patch.categoryId = required(draft.categoryId, 'Category', 100);
   if (draft.brandId !== product.brand.id) patch.brandId = required(draft.brandId, 'Brand', 100);
@@ -226,7 +253,25 @@ export function buildPatchPayload(product: AdminProduct, draft: ProductDraft): P
     if (!product.variants) throw new ProductEditorError('This API has not released variant editing yet. Refresh after the backend deployment.');
     patch.variantConfiguration = buildVariantConfiguration(draft);
   }
-  if (attributesChanged(product, draft)) throw new ProductEditorError('Attribute editing is unavailable until the API documents shared-record resolution and preservation of existing extraSpecs.');
+  if (attributesChanged(product, draft)) patch.attributeConfiguration = buildAttributeConfiguration(product, draft);
+  if (JSON.stringify(draft.gallery) !== JSON.stringify(originalDraft.gallery)) {
+    if (!originalDraft.gallery || !draft.gallery) throw new ProductEditorError('The existing gallery could not be verified.');
+    patch.galleryConfiguration = serializeGallery(originalDraft.gallery, draft.gallery, (product.variants?.items ?? []).flatMap((item) => item.imageId ? [item.imageId] : []));
+  }
+  if (JSON.stringify(draft.useCaseTagIds) !== JSON.stringify(originalDraft.useCaseTagIds)) {
+    if (!originalDraft.useCaseTagIds || !draft.useCaseTagIds || draft.useCaseTagIds.length > 20 || new Set(draft.useCaseTagIds).size !== draft.useCaseTagIds.length || draft.useCaseTagIds.some((id) => !UUID.test(id))) throw new ProductEditorError('The product tag associations could not be verified.');
+    patch.useCaseTagIds = draft.useCaseTagIds;
+  }
+  if (JSON.stringify(draft.merchandising) !== JSON.stringify(originalDraft.merchandising)) {
+    if (!originalDraft.merchandising || !draft.merchandising) throw new ProductEditorError('The product merchandising data could not be verified.');
+    for (const key of ['isFeatured', 'isBestSeller', 'isNewArrival'] as const) if (draft.merchandising[key] !== originalDraft.merchandising[key]) patch[key] = draft.merchandising[key];
+    if (draft.merchandising.sortOrder !== originalDraft.merchandising.sortOrder) { if (!/^\d+$/.test(draft.merchandising.sortOrder) || Number(draft.merchandising.sortOrder) > 10000) throw new ProductEditorError('The product sort order must be from 0 to 10000.'); patch.sortOrder = Number(draft.merchandising.sortOrder); }
+  }
+  if (JSON.stringify(draft.laptopSpecs) !== JSON.stringify(originalDraft.laptopSpecs)) {
+    if (originalDraft.laptopSpecs === undefined || draft.laptopSpecs === undefined) throw new ProductEditorError('The laptop specifications could not be verified.');
+    if (draft.laptopSpecs === null) patch.laptopSpecs = null;
+    else { const changed: NonNullable<ProductPatchPayload['laptopSpecs']> = {}; for (const key of ['processor', 'memory', 'storage', 'display'] as const) { const value = draft.laptopSpecs[key]; if (value !== null && (typeof value !== 'string' || value.length > 200)) throw new ProductEditorError('A laptop specification exceeds 200 characters.'); if (value !== (originalDraft.laptopSpecs?.[key] ?? null)) changed[key] = value; } if (!Object.keys(changed).length) throw new ProductEditorError('Enter at least one laptop specification.'); patch.laptopSpecs = changed; }
+  }
   if (draft.variantsEnabled && draft.isActive) throw new ProductEditorError('Variant-enabled products cannot be published until the backend release.');
   if (product.variants?.enabled && !draft.variantsEnabled && draft.isActive) throw new ProductEditorError('Save the archived and disabled variants while hidden. Publish the simple product in a separate save.');
   return Object.keys(patch).length > 2 ? patch : null;
@@ -261,27 +306,42 @@ export class ProductSaveError extends Error {
   }
 }
 
-/** A new variant draft must be rejected before any mutation: POST creates an
- * immediately visible simple product and has no atomic unpublished variant path. */
 export async function saveProductDraft(
   product: AdminProduct | undefined,
   initialDraft: ProductDraft,
   mutate: (method: 'POST' | 'PATCH', payload: ProductCreatePayload | ProductPatchPayload) => Promise<AdminProduct>,
   onProgress: (product: AdminProduct, draft: ProductDraft) => void = () => {},
+  verifyAtomicCreate: () => Promise<boolean> = async () => false,
+  // Production callers fail closed until a deployment-specific verifier is connected.
+  verifyAttributeWrites: () => Promise<boolean> = async () => false,
 ): Promise<AdminProduct> {
   let current = product;
   let draft = initialDraft;
   let created = false;
   try {
-    if (!current && draft.variantsEnabled) throw new ProductEditorError(VARIANT_CREATION_UNAVAILABLE);
     if (!current && draft.attributes.length) throw new ProductEditorError('Create the basic product first. Structured attributes are supported only by a later product PATCH.');
+    if (!current && draft.variantsEnabled) {
+      if (draft.variants.some((variant) => variant.id || variant.imageId)) throw new ProductEditorError('Initial variants cannot include IDs or images.');
+      if (draft.condition !== 'NEW') throw new ProductEditorError('Initial variant creation cannot set the product condition. Change it after creation.');
+      const configuration = buildVariantConfiguration(draft);
+      if (!configuration.enabled) throw new ProductEditorError('An enabled variant axis is required.');
+      const payload = buildCreatePayload(draft);
+      payload.variantConfiguration = { enabled: true, axisName: configuration.axisName, variants: configuration.variants.map(({ value, priceUsdCents, stockStatus, sortOrder, isActive }) => ({ value, priceUsdCents, stockStatus, sortOrder, isActive })) };
+      if (!await verifyAtomicCreate()) throw new ProductEditorError(VARIANT_CREATION_UNAVAILABLE);
+      return await mutate('POST', payload);
+    }
     if (draft.variantsEnabled) buildVariantConfiguration(draft);
-    if (current) buildPatchPayload(current, draft);
+    if (current) {
+      const initialPatch = buildPatchPayload(current, draft);
+      if ((initialPatch?.attributeConfiguration || initialPatch?.galleryConfiguration || initialPatch?.priceUsdCents !== undefined || initialPatch?.useCaseTagIds || initialPatch?.laptopSpecs !== undefined || initialPatch?.isFeatured !== undefined || initialPatch?.isBestSeller !== undefined || initialPatch?.isNewArrival !== undefined || initialPatch?.sortOrder !== undefined) && !await verifyAttributeWrites()) throw new ProductEditorError(initialPatch.attributeConfiguration ? ATTRIBUTE_WRITE_UNAVAILABLE : 'The configured API release could not be verified.');
+    }
     if (!current) {
       current = await mutate('POST', buildCreatePayload(draft));
       created = true;
+      const baseline = draftFromProduct(current);
       draft = { ...draft, sku: current.sku,
-        descriptionAr: draft.descriptionAr.trim() ? draft.descriptionAr : current.description.ar };
+        descriptionAr: draft.descriptionAr.trim() ? draft.descriptionAr : current.description.ar,
+        gallery: baseline.gallery, useCaseTagIds: baseline.useCaseTagIds, merchandising: baseline.merchandising, laptopSpecs: baseline.laptopSpecs };
       onProgress(current, draft);
     }
     if (draft.variantsEnabled && current.isActive) {
@@ -292,6 +352,7 @@ export async function saveProductDraft(
       throw new ProductEditorError('The API has not released variant editing yet. The basic product was saved and hidden; retry variant setup after deployment.');
     }
     const patch = buildPatchPayload(current, draft);
+    if (created && patch && (patch.attributeConfiguration || patch.galleryConfiguration || patch.priceUsdCents !== undefined || patch.useCaseTagIds || patch.laptopSpecs !== undefined || patch.isFeatured !== undefined || patch.isBestSeller !== undefined || patch.isNewArrival !== undefined || patch.sortOrder !== undefined) && !await verifyAttributeWrites()) throw new ProductEditorError('The configured API release could not be verified.');
     if (patch) current = await mutate('PATCH', patch);
     return current;
   } catch (reason) { throw new ProductSaveError(reason, current, draft, created); }

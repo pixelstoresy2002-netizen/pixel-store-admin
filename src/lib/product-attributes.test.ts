@@ -40,27 +40,31 @@ test('hydrates structured attributes with stable association, definition, and va
   assert.equal(buildPatchPayload(product, draft), null);
 });
 
-test('attribute PATCH sends the complete ordered association list and keeps existing IDs', () => {
+test('attribute PATCH sends ordered references and text while preserving existing association IDs', () => {
   const draft = draftFromProduct(product);
   draft.attributes = [
     { ...draft.attributes[1] },
-    { ...draft.attributes[0], valueAr: 'سلكي', valueEn: 'Wired' },
+    { ...draft.attributes[0] },
     { key: 'new', nameAr: 'الذاكرة', nameEn: 'Memory', valueAr: '16 غيغابايت', valueEn: '16 GB' },
+    { key: 'reference', definitionId: '550e8400-e29b-41d4-a716-446655440040', valueId: '550e8400-e29b-41d4-a716-446655440041', nameAr: 'اللون', nameEn: '', valueAr: 'أزرق', valueEn: '' },
   ];
   assert.deepEqual(buildAttributeConfiguration(product, draft), { items: [
-      { id: secondAssociationId, nameAr: 'الواجهة', valueAr: 'USB 3.2', sortOrder: 0 },
-      { id: associationId, nameAr: 'الاتصال', nameEn: 'Connectivity', valueAr: 'سلكي', valueEn: 'Wired', sortOrder: 1 },
+      { id: secondAssociationId, definitionId: secondDefinitionId, valueId: secondValueId, sortOrder: 0 },
+      { id: associationId, definitionId, valueId, sortOrder: 1 },
       { nameAr: 'الذاكرة', nameEn: 'Memory', valueAr: '16 غيغابايت', valueEn: '16 GB', sortOrder: 2 },
-    ] });
+      { definitionId: '550e8400-e29b-41d4-a716-446655440040', valueId: '550e8400-e29b-41d4-a716-446655440041', sortOrder: 3 },
+    ], createMissing: false });
+  draft.attributeCreateMissing = true;
+  assert.equal(buildAttributeConfiguration(product, draft).createMissing, true);
 });
 
 test('removing an association omits its ID and never sends definition/value CRUD fields', () => {
   const draft = draftFromProduct(product);
   draft.attributes = [draft.attributes[1]];
   assert.deepEqual(buildAttributeConfiguration(product, draft), {
-    items: [{ id: secondAssociationId, nameAr: 'الواجهة', valueAr: 'USB 3.2', sortOrder: 0 }],
+    items: [{ id: secondAssociationId, definitionId: secondDefinitionId, valueId: secondValueId, sortOrder: 0 }], createMissing: false,
   });
-  assert.deepEqual(buildAttributeConfiguration(product, { ...draft, attributes: [] }), { items: [] });
+  assert.deepEqual(buildAttributeConfiguration(product, { ...draft, attributes: [] }), { items: [], createMissing: false });
 });
 
 test('required values, lengths, duplicate names, and foreign IDs fail before persistence', () => {
@@ -81,7 +85,7 @@ test('required values, lengths, duplicate names, and foreign IDs fail before per
 test('existing shared English labels cannot be edited alone or through a mismatched reference', () => {
   const draft = draftFromProduct(product);
   draft.attributes[0].valueEn = 'Changed';
-  assert.throws(() => buildAttributeConfiguration(product, draft), /shared value/);
+  assert.throws(() => buildAttributeConfiguration(product, draft), /canonical labels/);
   draft.attributes[0].valueEn = 'Wireless';
   draft.attributes[0].definitionId = secondDefinitionId;
   assert.throws(() => buildAttributeConfiguration(product, draft), /reference IDs changed/);
@@ -109,13 +113,17 @@ test('older API or malformed attribute references remain read-only without block
   assert.throws(() => buildAttributeConfiguration(malformed, draft), /incomplete attribute IDs/);
 });
 
-test('attribute changes are blocked before mutation when preservation semantics are undocumented', async () => {
+test('attribute changes omit unrelated data and are blocked before mutation without deployment verification', async () => {
   const variant = { id: '550e8400-e29b-41d4-a716-446655440030', value: '64 GB', priceUsdCents: 800,
     stockStatus: 'IN_STOCK' as const, imageId: null, imageUrl: null, sortOrder: 0, isActive: true };
   const configured = { ...product, extraSpecs: { legacy: 'keep' }, variants: { enabled: true, axisName: 'Capacity', representative: null, items: [variant] } };
   const draft = draftFromProduct(configured);
-  draft.attributes[0].valueAr = 'سلكي'; draft.attributes[0].valueEn = 'Wired';
-  assert.throws(() => buildPatchPayload(configured, draft), /extraSpecs/);
+  draft.attributes.reverse();
+  const patch = buildPatchPayload(configured, draft)!;
+  assert.ok(patch.attributeConfiguration);
+  assert.equal('variantConfiguration' in patch, false);
+  assert.equal('extraSpecs' in patch, false);
+  assert.equal(patch.expectedUpdatedAt, updatedAt);
   let calls = 0;
   await assert.rejects(saveProductDraft(configured, draft, async () => { calls++; return configured; }), /extraSpecs/);
   assert.equal(calls, 0);
@@ -134,8 +142,7 @@ test('new-product attributes are blocked before POST; API validation and conflic
 
 test('blocked attribute changes keep the unsaved rows without calling the API', async () => {
   const draft = draftFromProduct(product);
-  draft.attributes[0].valueAr = 'سلكي';
-  draft.attributes[0].valueEn = 'Wired';
+  draft.attributes.reverse();
   let mutations = 0;
   let failure: ProductSaveError | undefined;
   try { await saveProductDraft(product, draft, async () => {
@@ -154,4 +161,54 @@ test('attribute serializer enforces the documented 40-item limit', () => {
   assert.equal(buildAttributeConfiguration(product, draft).items.length, 40);
   draft.attributes.push({ key: '41', nameAr: 'آخر', nameEn: '', valueAr: 'قيمة', valueEn: '' });
   assert.throws(() => buildAttributeConfiguration(product, draft), /at most 40/);
+});
+
+test('verified writes send one complete versioned PATCH, preserving variant and extraSpecs fields by omission', async () => {
+  const configured = { ...product, extraSpecs: { legacy: 'keep' } };
+  const draft = draftFromProduct(configured);
+  draft.attributes = [];
+  const calls: unknown[] = [];
+  await saveProductDraft(configured, draft, async (method, payload) => { calls.push({ method, payload }); return configured; }, undefined, undefined, async () => true);
+  assert.deepEqual(calls, [{ method: 'PATCH', payload: { id, expectedUpdatedAt: updatedAt, attributeConfiguration: { items: [], createMissing: false } } }]);
+  assert.deepEqual(configured.extraSpecs, { legacy: 'keep' });
+  assert.equal(buildPatchPayload(configured, draftFromProduct(configured)), null);
+});
+
+test('selecting a different value retains the association ID and definition ID', () => {
+  const draft = draftFromProduct(product);
+  const nextValueId = '550e8400-e29b-41d4-a716-446655440042';
+  draft.attributes[0] = { ...draft.attributes[0], valueId: nextValueId, valueAr: 'سلكي', valueEn: 'Wired' };
+  assert.deepEqual(buildAttributeConfiguration(product, draft).items[0], { id: associationId, definitionId, valueId: nextValueId, sortOrder: 0 });
+});
+
+test('verified attribute validation and concurrency failures retain the draft and request details', async () => {
+  const draft = draftFromProduct(product);
+  draft.attributes.reverse();
+  for (const code of ['INVALID_ATTRIBUTE', 'PRODUCT_CONFLICT']) {
+    const reason = Object.assign(new Error('Rejected'), { code, status: code === 'PRODUCT_CONFLICT' ? 409 : 400, requestId: 'req-id' });
+    await assert.rejects(saveProductDraft(product, draft, async () => { throw reason; }, undefined, undefined, async () => true),
+      (error: unknown) => error instanceof ProductSaveError && error.draft === draft && error.reason === reason && error.message.includes('req-id'));
+  }
+});
+
+test('duplicate canonical definitions and incomplete reference IDs are rejected', () => {
+  const draft = draftFromProduct(product);
+  draft.attributes.push({ key: 'duplicate', definitionId, valueId: secondValueId, nameAr: 'تعريف آخر', nameEn: '', valueAr: 'قيمة', valueEn: '' });
+  assert.throws(() => buildAttributeConfiguration(product, draft), /only once/);
+  draft.attributes.pop();
+  draft.attributes.push({ key: 'invalid', definitionId, nameAr: 'آخر', nameEn: '', valueAr: 'قيمة', valueEn: '' });
+  assert.throws(() => buildAttributeConfiguration(product, draft), /valid attribute definition/);
+});
+
+test('unverified attribute changes block all writes including an earlier variant hide', async () => {
+  const visible = { ...product, isActive: true };
+  const draft = draftFromProduct(visible);
+  draft.isActive = false;
+  draft.variantsEnabled = true;
+  draft.axisName = 'Size';
+  draft.variants = [{ key: 'new', value: 'Large', priceUsd: '1.00', stockStatus: 'IN_STOCK', imageId: '', isActive: true }];
+  draft.attributes.reverse();
+  let mutations = 0;
+  await assert.rejects(saveProductDraft(visible, draft, async () => { mutations++; return visible; }), /extraSpecs/);
+  assert.equal(mutations, 0);
 });

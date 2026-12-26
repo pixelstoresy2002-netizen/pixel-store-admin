@@ -35,6 +35,8 @@ export type AdminProduct = {
     name: { ar: string; en: string | null }; value: { ar: string; en: string | null };
     sortOrder: number; createdAt: string; updatedAt: string;
   }>;
+  useCaseTags?: Array<{ id: string; slug: string; name: Bilingual }>;
+  laptopSpecs?: { processor: string | null; memory: string | null; storage: string | null; display: string | null } | null;
   merchandising?: { isBestSeller: boolean; isNewArrival: boolean; isFeatured: boolean; sortOrder: number };
   updatedAt: string;
 };

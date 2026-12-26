@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { apiRequest, ApiError } from '@/lib/api';
 import { hasRequestFilters, requestDraftPayload, requestListQuery } from '@/lib/request-history';
 import { paginationState } from '@/lib/pagination';
@@ -28,6 +28,9 @@ function errorText(reason: unknown, lang: Language): string {
 
 function RequestCard({ item, lang, locked, onDirty, onSaved, onReload }: { item: AdminCustomerRequest; lang: Language; locked: boolean; onDirty: (dirty: boolean) => void; onSaved: (item: AdminCustomerRequest) => void; onReload: () => void }) {
   const t = copy[lang];
+  const titleId = useId();
+  const errorId = useId();
+  const productName = item.productName?.[lang] || item.productName?.ar || '—';
   const [status, setStatus] = useState(item.status);
   const [notes, setNotes] = useState(item.adminNotes ?? '');
   const [error, setError] = useState<unknown>(null);
@@ -49,14 +52,14 @@ function RequestCard({ item, lang, locked, onDirty, onSaved, onReload }: { item:
     } catch (reason) { setError(reason ?? new Error('Unknown')); }
     finally { savingRef.current = false; setSaving(false); }
   }
-  return <article className="rounded-xl border border-slate-200 bg-white p-5 text-start">
-    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-bold">{item.productName?.[lang] || item.productName?.ar || '—'}</h2><p className="text-xs text-slate-500"><span dir="ltr">{item.productSku}</span> · {new Date(item.createdAt).toLocaleString(lang === 'ar' ? 'ar' : 'en-US')}</p></div>
-      <label className="text-sm font-medium">{t.filter}<select disabled={locked || saving} value={status} onChange={(event) => update(event.target.value as CustomerRequestStatus, notes)} className="ms-2 rounded border border-slate-300 bg-white px-2 py-1">{statuses.map((value) => <option value={value} key={value}>{labels[value][lang]}</option>)}</select></label></div>
+  return <article aria-labelledby={titleId} aria-busy={saving} className="rounded-xl border border-slate-200 bg-white p-5 text-start">
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 id={titleId} className="font-bold">{productName}</h2><p className="text-xs text-slate-500"><span dir="ltr">{item.productSku}</span> · {new Date(item.createdAt).toLocaleString(lang === 'ar' ? 'ar' : 'en-US')}</p></div>
+      <label className="text-sm font-medium">{t.filter}<select aria-label={`${t.filter} — ${productName} (${item.customerName})`} aria-describedby={error ? errorId : undefined} disabled={locked || saving} value={status} onChange={(event) => update(event.target.value as CustomerRequestStatus, notes)} className="ms-2 rounded border border-slate-300 bg-white px-2 py-1">{statuses.map((value) => <option value={value} key={value}>{labels[value][lang]}</option>)}</select></label></div>
     <p className="mt-3 text-sm"><b>{item.customerName}</b> · <span dir="ltr">{item.customerPhone}</span></p>{item.note && <p className="mt-2 whitespace-pre-wrap rounded bg-slate-50 p-3 text-sm">{item.note}</p>}
-    <label className="mt-3 block text-sm font-medium">{t.notes}<textarea disabled={locked || saving} maxLength={2000} value={notes} onChange={(event) => update(status, event.target.value)} className="mt-1 w-full rounded border border-slate-300 p-2" rows={2} /></label>
+    <label className="mt-3 block text-sm font-medium">{t.notes}<textarea aria-label={`${t.notes} — ${productName} (${item.customerName})`} aria-describedby={error ? errorId : undefined} aria-invalid={error instanceof Error && error.message === 'NOTES_TOO_LONG' ? true : undefined} disabled={locked || saving} maxLength={2000} value={notes} onChange={(event) => update(status, event.target.value)} className="mt-1 w-full rounded border border-slate-300 p-2" rows={2} /></label>
     <RequestHistoryDetails item={item} lang={lang} />
-    {Boolean(error) && <div role="alert" className="mt-3 rounded bg-rose-50 p-3 text-sm text-rose-800">{errorText(error, lang)} <button type="button" disabled={saving} onClick={onReload} className="ms-2 font-bold underline">{t.reload}</button></div>}
-    <div className="mt-3 flex flex-wrap gap-2"><button type="button" disabled={!dirty || locked || saving} onClick={() => void save()} className="rounded-lg bg-[#111318] px-3 py-2 text-sm font-bold text-white disabled:opacity-50">{saving ? t.saving : t.save}</button><button type="button" disabled={!dirty || locked || saving} onClick={() => { update(item.status, item.adminNotes ?? ''); }} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{t.cancel}</button></div>
+    {Boolean(error) && <div role="alert" className="mt-3 rounded bg-rose-50 p-3 text-sm text-rose-800"><span id={errorId}>{errorText(error, lang)}</span> <button type="button" disabled={saving} onClick={onReload} className="ms-2 font-bold underline">{t.reload}</button></div>}
+    <div className="mt-3 flex flex-wrap gap-2"><button type="button" aria-label={`${saving ? t.saving : t.save} — ${productName} (${item.customerName})`} disabled={!dirty || locked || saving} onClick={() => void save()} className="rounded-lg bg-[#111318] px-3 py-2 text-sm font-bold text-white disabled:opacity-50">{saving ? t.saving : t.save}</button><button type="button" aria-label={`${t.cancel} — ${productName} (${item.customerName})`} disabled={!dirty || locked || saving} onClick={() => { update(item.status, item.adminNotes ?? ''); }} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{t.cancel}</button></div>
   </article>;
 }
 

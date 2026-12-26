@@ -17,7 +17,7 @@ const codes: Record<string, string> = {
   VARIANT_OFFER_CONFLICT: 'عطّل عرض المنتج قبل تفعيل الخيارات.',
   VARIANT_PUBLIC_RELEASE_REQUIRED: 'يجب إبقاء المنتج ذا الخيارات مخفياً حتى إتاحة النشر.',
 };
-const fields: Record<string, string> = { 'Arabic name': 'الاسم بالعربية', 'English name': 'الاسم بالإنجليزية', 'Arabic description': 'الوصف بالعربية', 'English description': 'الوصف بالإنجليزية', Slug: 'الرابط', SKU: 'SKU', Category: 'الفئة', Brand: 'العلامة التجارية', 'Variant value': 'قيمة الخيار', 'Variant axis name': 'اسم محور الخيارات' };
+const fields: Record<string, string> = { 'Arabic name': 'الاسم بالعربية', 'English name': 'الاسم بالإنجليزية', 'Arabic description': 'الوصف بالعربية', 'English description': 'الوصف بالإنجليزية', Slug: 'الرابط', SKU: 'SKU', Category: 'الفئة', Brand: 'العلامة التجارية', 'Variant value': 'قيمة الخيار', 'Variant axis name': 'اسم محور الخيارات', 'Arabic attribute name': 'تعريف المواصفة بالعربية', 'English attribute name': 'تعريف المواصفة بالإنجليزية', 'Arabic attribute value': 'قيمة المواصفة بالعربية', 'English attribute value': 'قيمة المواصفة بالإنجليزية' };
 const messages: Record<string, string> = {
   'Enter a USD amount with at most two decimal places.': 'أدخل سعراً بالدولار بمنزلتين عشريتين كحد أقصى.',
   'USD amount must be at most 1,000,000.00.': 'الحد الأقصى للسعر هو 1,000,000.00 دولار.',
@@ -36,8 +36,33 @@ const messages: Record<string, string> = {
   'This API has not released variant editing yet. Refresh after the backend deployment.': 'تعديل الخيارات غير متاح بعد. حدّث الصفحة بعد نشر الواجهة الخلفية.',
   'The API has not released variant editing yet. The basic product was saved and hidden; retry variant setup after deployment.': 'تعديل الخيارات غير متاح بعد. حُفظ المنتج الأساسي وأُخفي؛ أعد المحاولة بعد نشر الواجهة الخلفية.',
   'Create the basic product first. Structured attributes are supported only by a later product PATCH.': 'أنشئ المنتج الأساسي أولاً؛ لا يمكن إضافة المواصفات عند الإنشاء.',
-  'Attribute editing is unavailable until the API documents shared-record resolution and preservation of existing extraSpecs.': 'تعديل المواصفات غير متاح حتى توضيح معالجة السجلات المشتركة والحفاظ على extraSpecs.',
-  'Creating a new product with variants is unavailable. The API creates products visible by default and cannot create a hidden variant product in one request. Create a simple product, or edit an existing hidden product.': 'إنشاء منتج جديد بخيارات غير متاح. أنشئ منتجاً بسيطاً أو عدّل منتجاً مخفياً موجوداً.',
+  'Attribute editing is unavailable until the configured API deployment is verified to preserve existing extraSpecs.': 'تعديل المواصفات غير متاح حتى يتم التحقق من حفاظ نسخة API المتصلة على extraSpecs الحالية.',
+  'A product can have at most 40 structured attributes.': 'يمكن إضافة 40 مواصفة منظمة كحد أقصى.',
+  'Select a valid attribute definition and value.': 'اختر تعريف مواصفة وقيمة صالحين.',
+  'Each attribute definition can be used only once.': 'يمكن استخدام كل تعريف مواصفة مرة واحدة فقط.',
+  'Existing canonical labels cannot be edited. Remove the association and select another value.': 'لا يمكن تعديل الأسماء المعتمدة. أزل الارتباط واختر قيمة أخرى.',
+  'An attribute association ID is duplicated or no longer belongs to this product. Refresh before saving.': 'معرّف ارتباط المواصفة مكرر أو لم يعد تابعاً للمنتج. حدّث البيانات قبل الحفظ.',
+  'Attribute reference IDs changed. Refresh before saving.': 'تغيّرت معرّفات مراجع المواصفة. حدّث البيانات قبل الحفظ.',
+  'Existing associations must retain their reference IDs.': 'يجب الحفاظ على معرّفات مراجع الارتباطات الموجودة.',
+  'The API returned incomplete attribute IDs or labels. Refresh before editing attributes.': 'أعادت الواجهة معرّفات أو أسماء مواصفات ناقصة. حدّث البيانات قبل التعديل.',
+  'The API did not return structured attributes. Attribute editing is unavailable until that contract is deployed.': 'لم تُرجع الواجهة المواصفات المنظمة، لذلك لا يمكن تعديلها حتى إتاحة العقد.',
+  'The configured API release could not be verified.': 'تعذّر التحقق من إصدار API المتصل، ولم يتم إرسال التعديل.',
+  'Product price cannot be changed while variants are enabled.': 'لا يمكن تعديل سعر المنتج أثناء تفعيل الخيارات؛ عدّل أسعار قيم الخيارات.',
+  'The existing gallery could not be verified.': 'تعذّر التحقق من صور المعرض الموجودة.',
+  'A gallery can have at most five images.': 'يمكن إضافة خمس صور للمعرض كحد أقصى.',
+  'Select an existing image or READY media.': 'اختر صورة موجودة أو ملف وسائط جاهزاً.',
+  'Invalid or duplicate gallery image.': 'صورة المعرض غير صالحة أو مكررة.',
+  'Image alt text is too long.': 'النص البديل للصورة طويل جداً.',
+  'A variant still uses an image removed from the gallery.': 'أحد الخيارات ما زال يستخدم صورة أزلتها من المعرض.',
+  'The product tag associations could not be verified.': 'تعذّر التحقق من ارتباطات وسوم المنتج.',
+  'The product merchandising data could not be verified.': 'تعذّر التحقق من بيانات إبراز المنتج.',
+  'The product sort order must be from 0 to 10000.': 'يجب أن يكون ترتيب المنتج بين 0 و10000.',
+  'The laptop specifications could not be verified.': 'تعذّر التحقق من مواصفات الحاسوب.',
+  'A laptop specification exceeds 200 characters.': 'إحدى مواصفات الحاسوب تتجاوز 200 حرف.',
+  'Enter at least one laptop specification.': 'أدخل مواصفة حاسوب واحدة على الأقل.',
+  'Atomic variant creation could not be verified for the configured API. Retry when its published contract is available.': 'تعذّر التحقق من دعم إنشاء الخيارات دفعة واحدة في API المتصل. أعد المحاولة عند إتاحة العقد المنشور.',
+  'Initial variants cannot include IDs or images.': 'لا يمكن تضمين معرّفات أو صور للخيارات عند الإنشاء.',
+  'Initial variant creation cannot set the product condition. Change it after creation.': 'لا يمكن تحديد حالة المنتج عند إنشائه بخيارات. عدّلها بعد الإنشاء.',
 };
 
 export function localizedProductError(error: unknown, lang: Language): string {
@@ -46,6 +71,7 @@ export function localizedProductError(error: unknown, lang: Language): string {
   if (lang === 'en') return `${save?.created ? 'Product created, but remaining changes were not saved. ' : ''}${productErrorMessage(reason)}`;
   const details = reason instanceof Error ? reason as Error & { code?: string; requestId?: string } : undefined;
   let message = details?.code ? codes[details.code] : undefined;
+  if (!message && details?.message) message = messages[details.message];
   if (!message && details instanceof ProductEditorError) {
     message = messages[details.message];
     const required = details.message.match(/^(.+) is required \(maximum (\d+) characters\)\.$/);
@@ -54,6 +80,8 @@ export function localizedProductError(error: unknown, lang: Language): string {
     if (maximum) message = `الحد الأقصى لـ ${fields[maximum[1]] ?? maximum[1]} هو ${maximum[2]} حرفاً.`;
     const duplicate = details.message.match(/^Duplicate variant value: (.+)\. Archived values must also be unique\.$/);
     if (duplicate) message = `قيمة الخيار مكررة: ${duplicate[1]}. يجب أن تكون القيم المؤرشفة فريدة أيضاً.`;
+    const duplicateAttribute = details.message.match(/^Duplicate attribute name: (.+)\. Each product can use a definition once\.$/);
+    if (duplicateAttribute) message = `اسم المواصفة مكرر: ${duplicateAttribute[1]}. يمكن استخدام كل تعريف مرة واحدة.`;
   }
   if (!message && details?.message === 'The API could not be reached.') message = 'تعذّر الاتصال بالواجهة. تحقق من الاتصال وأعد المحاولة.';
   if (!message && details?.message === 'The API returned an invalid response.') message = 'أرجعت الواجهة استجابة غير صالحة. أعد المحاولة.';

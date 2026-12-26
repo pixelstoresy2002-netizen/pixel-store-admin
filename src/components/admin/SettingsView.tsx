@@ -1,10 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { apiRequest } from '@/lib/api';
-import type { Bilingual, Language } from '@/types/api';
+import { fetchPublicSettings, type PublicSettings } from '@/lib/public-settings';
+import type { Language } from '@/types/api';
 
-type PublicSettings = { storeName: Bilingual; storeDescription: Bilingual; usdToSypRate: number; contact: { phone: string | null; whatsapp: string | null; email: string | null; address: Bilingual; facebook: string | null; instagram: string | null } };
 const copy = {
   ar: { title: 'الإعدادات', note: 'هذه الإعدادات العامة المنشورة للقراءة فقط. تعديل الإعدادات غير متاح عبر API الإدارة حالياً.', loading: 'جارٍ تحميل الإعدادات…', error: 'تعذّر تحميل الإعدادات العامة.', retry: 'إعادة المحاولة', empty: 'لا توجد إعدادات عامة منشورة.', name: 'اسم المتجر', description: 'وصف المتجر', rate: 'سعر الصرف', phone: 'الهاتف', whatsapp: 'واتساب', email: 'البريد الإلكتروني', address: 'العنوان', facebook: 'فيسبوك', instagram: 'إنستغرام' },
   en: { title: 'Settings', note: 'These are published public settings, shown read-only. Editing settings is not available through the Admin API.', loading: 'Loading settings…', error: 'Could not load public settings.', retry: 'Retry', empty: 'No public settings are published.', name: 'Store name', description: 'Store description', rate: 'Exchange rate', phone: 'Phone', whatsapp: 'WhatsApp', email: 'Email', address: 'Address', facebook: 'Facebook', instagram: 'Instagram' },
@@ -14,7 +13,7 @@ export default function SettingsView({ lang }: { lang: Language }) {
   const t = copy[lang]; const [settings, setSettings] = useState<PublicSettings | null>(null); const [loading, setLoading] = useState(true); const [error, setError] = useState(false);
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true); setError(false);
-    try { const response = await apiRequest<{ settings?: PublicSettings | null }>('/api/content?section=settings', {}, signal); if (!signal?.aborted) setSettings(response.data.settings ?? null); }
+    try { const response = await fetchPublicSettings(signal); if (!signal?.aborted) setSettings(response); }
     catch { if (!signal?.aborted) setError(true); }
     finally { if (!signal?.aborted) setLoading(false); }
   }, []);

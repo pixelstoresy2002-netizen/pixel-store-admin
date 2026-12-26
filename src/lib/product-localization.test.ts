@@ -12,6 +12,9 @@ test('localizes validation and variant messages without changing draft data', ()
   assert.match(localizedProductError(new ProductEditorError('Duplicate variant value: 64 GB. Archived values must also be unique.'), 'ar'), /64 GB/);
   assert.equal(stockLabel('ON_REQUEST', 'ar'), 'حسب الطلب');
   assert.equal(stockLabel('ON_REQUEST', 'en'), 'On request');
+  const blocked = new ProductEditorError('Attribute editing is unavailable until the configured API deployment is verified to preserve existing extraSpecs.');
+  assert.match(localizedProductError(blocked, 'ar'), /نسخة API المتصلة/);
+  assert.match(localizedProductError(blocked, 'en'), /configured API deployment/);
 });
 
 test('localizes API errors while retaining request IDs and partial-save warnings', () => {

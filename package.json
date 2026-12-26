@@ -9,7 +9,7 @@
     "start": "next start -p 3001 -H 0.0.0.0",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test src/lib/api.test.ts src/lib/login-session.test.ts src/lib/dashboard-overview.test.ts src/lib/pagination.test.ts src/lib/product-list.test.ts src/lib/product-localization.test.ts src/lib/public-offers.test.ts src/lib/public-banners.test.ts src/lib/public-services.test.ts src/lib/product-editor.test.ts src/lib/product-attributes.test.ts src/lib/request-history.test.ts"
+    "test": "node --experimental-strip-types --test src/lib/api.test.ts src/lib/backend-version.test.ts src/lib/admin-integrations.test.ts src/lib/login-session.test.ts src/lib/login-accessibility.integration.test.mjs src/lib/dashboard-overview.test.ts src/lib/pagination.test.ts src/lib/product-list.test.ts src/lib/product-management.integration.test.mjs src/lib/product-localization.test.ts src/lib/public-offers.test.ts src/lib/public-banners.test.ts src/lib/public-services.test.ts src/lib/public-settings.test.ts src/lib/settings-view.integration.test.mjs src/lib/product-editor.test.ts src/lib/variant-create-contract.test.ts src/lib/product-attributes.test.ts src/lib/attribute-references.test.ts src/lib/attribute-references.integration.test.mjs src/lib/request-history.test.ts"
   },
   "dependencies": {
     "better-auth": "1.7.12",
@@ -26,6 +26,7 @@
     "eslint": "9.39.5",
     "eslint-config-next": "16.4.5",
     "postcss": "8.5.3",
+    "react-test-renderer": "19.3.1",
     "tailwindcss": "4.3.3",
     "typescript": "5.9.3"
   }
