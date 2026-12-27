@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { ApiError, apiRequest } from './api.ts';
-import { buildRequestUpdatePayload, formatHistoricalSyp, formatHistoricalUsd, hasRequestFilters, requestDraftPayload, requestHistoryView, requestListQuery } from './request-history.ts';
+import { buildRequestUpdatePayload, formatHistoricalSyp, formatHistoricalUsd, hasRequestFilters, matchesSavedRequest, normalizeRequestList, requestDraftPayload, requestHistoryView, requestListQuery, requestStatuses } from './request-history.ts';
 import type { AdminCustomerRequest } from '../types/api.ts';
 
 const request: AdminCustomerRequest = {
@@ -22,6 +22,29 @@ test('selected variant and prices come from the historical Admin request DTO', (
     usdPrice: '$1,200.00', sypPrice: '14,400,000', exchangeRate: '12,000',
   });
   assert.equal(requestHistoryView(request, 'ar').productName, 'منتج قديم');
+});
+
+test('request lists validate nested historical fields, nullable deleted relations and pagination before rendering', () => {
+  const pagination = { page: 1, limit: 20, total: 1, totalPages: 1 };
+  for (const status of requestStatuses) {
+    const item = { ...request, productId: null, status, sypPriceSnapshot: '900719925474099312345' };
+    assert.deepEqual(normalizeRequestList({ items: [item], pagination }).items, [item]);
+  }
+  for (const item of [{ ...request, productName: { ar: {} } }, { ...request, variant: { id: 'v' } },
+    { ...request, adminNotes: undefined }, { ...request, status: 'ARCHIVED' }, { ...request, sypPriceSnapshot: 123 },
+    { ...request, updatedAt: '2026-02-30T00:00:00Z' }]) {
+    assert.throws(() => normalizeRequestList({ items: [item], pagination }));
+  }
+  assert.throws(() => normalizeRequestList({ items: null, pagination }));
+  assert.throws(() => normalizeRequestList({ items: [], pagination: { ...pagination, total: -1 } }));
+  assert.deepEqual(normalizeRequestList({ items: [], pagination: { ...pagination, total: 0, totalPages: 0 } }).items, []);
+});
+
+test('request PATCH success requires the full saved DTO for the submitted ID', () => {
+  assert.equal(matchesSavedRequest({ item: request }, request.id), true);
+  for (const data of [null, {}, { item: { ...request, variant: [] } }, { item: { ...request, id: 'different' } }]) {
+    assert.equal(matchesSavedRequest(data, request.id), false);
+  }
 });
 
 test('historical simple-product request keeps variant null', () => {

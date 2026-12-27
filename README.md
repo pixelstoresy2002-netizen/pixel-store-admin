@@ -62,14 +62,14 @@ creation with optional English text and server-generated SKU, followed by
 supported metadata and single-axis variant PATCH updates. Creating a variant
 product uses one atomic POST, after checking the configured API's published
 OpenAPI contract; an unavailable or incompatible specification blocks the
-operation before mutation. Existing hidden products use versioned variant PATCH
-requests. Variant publication remains blocked until the coordinated backend release.
+operation before mutation. Existing families use a versioned PATCH for visibility or
+variant changes. The API enforces publication, gallery and offer constraints.
 
 Existing products with complete structured attributes can prepare ordered
 association changes, select canonical definition/value pairs or enter explicit
 text with a `createMissing` choice. New products add attributes after their
 basic POST. Before an attribute write the client checks `/api/version` on the
-configured API and requires the verified MVP commit. The backend owner confirms
+configured API and requires a reviewed MVP commit. The backend owner confirms
 that this release preserves legacy `extraSpecs` and omitted variants.
 The versioned PATCH replaces associations only when attributes change.
 
@@ -79,9 +79,9 @@ versioned Admin API operations. Product price, merchandising, laptop specs,
 tag associations and galleries use versioned product PATCH updates. Admin
 management screens use the documented taxonomy, offers, banners, services,
 settings, media and analytics endpoints. A managed image must be READY before
-attachment; PENDING uploads need manual reconciliation. Newly integrated writes
-fail closed if the configured backend build cannot be verified. Variant
-publication remains restricted until its effective backend flag is known.
+attachment; PENDING uploads need manual reconciliation. Admin writes
+require a reviewed backend build. See the release review procedure in
+[ADMIN_WRAP_UP.md](ADMIN_WRAP_UP.md).
 
 ## Contract synchronization
 

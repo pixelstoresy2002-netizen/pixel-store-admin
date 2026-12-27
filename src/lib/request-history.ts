@@ -1,10 +1,42 @@
-import type { AdminCustomerRequest, Language } from '../types/api.ts';
+import type { AdminCustomerRequest, Language, Pagination } from '../types/api.ts';
+import { isApiDateTime } from './api-date-time.ts';
 import { queryString } from './api.ts';
 
 type HistoricalFields = Partial<Pick<AdminCustomerRequest,
   'productName' | 'variant' | 'usdPriceCentsSnapshot' | 'usdRateSnapshot' | 'sypPriceSnapshot'>>;
 
 const locale = (lang: Language) => lang === 'ar' ? 'ar' : 'en-US';
+
+export const requestStatuses = ['NEW', 'CONTACTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] as const;
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function nullableString(value: unknown) { return value === null || typeof value === 'string'; }
+function validRequest(item: unknown): item is AdminCustomerRequest {
+  if (!record(item)) return false;
+  const { productName, variant } = item;
+  return typeof item.id === 'string' && item.id.length > 0 &&
+    typeof item.customerName === 'string' && typeof item.customerPhone === 'string' &&
+    nullableString(item.note) && nullableString(item.adminNotes) && nullableString(item.productId) &&
+    record(productName) && typeof productName.ar === 'string' && typeof productName.en === 'string' && typeof item.productSku === 'string' &&
+    (variant === null || (record(variant) && typeof variant.id === 'string' && typeof variant.axisName === 'string' && typeof variant.value === 'string')) &&
+    Number.isSafeInteger(item.usdPriceCentsSnapshot) && Number.isSafeInteger(item.usdRateSnapshot) &&
+    typeof item.sypPriceSnapshot === 'string' && /^-?\d+$/.test(item.sypPriceSnapshot) &&
+    requestStatuses.some((status) => status === item.status) && isApiDateTime(item.createdAt) && isApiDateTime(item.updatedAt);
+}
+
+export function normalizeRequestList(data: unknown): { items: AdminCustomerRequest[]; pagination: Pagination } {
+  if (!record(data) || !Array.isArray(data.items) || !data.items.every(validRequest) || !record(data.pagination)) throw new Error('INVALID_REQUEST_LIST');
+  const { page, limit, total, totalPages } = data.pagination;
+  if (![page, limit, total, totalPages].every(Number.isSafeInteger) ||
+      typeof page !== 'number' || page < 1 || page > 10000 || typeof limit !== 'number' || limit < 1 || limit > 50 ||
+      typeof total !== 'number' || total < 0 || typeof totalPages !== 'number' || totalPages < 0 || data.items.length > limit) throw new Error('INVALID_REQUEST_LIST');
+  return { items: data.items, pagination: { page, limit, total, totalPages } };
+}
+
+export function matchesSavedRequest(data: unknown, id: string): boolean {
+  return record(data) && validRequest(data.item) && data.item.id === id;
+}
 
 /** Format integer cents without converting the amount to floating point. */
 export function formatHistoricalUsd(cents: number | null | undefined, lang: Language): string | null {

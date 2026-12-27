@@ -82,7 +82,7 @@ test('disabling requires archival and sends the archived stable IDs', () => {
   assert.throws(() => buildVariantConfiguration(draft), /Archive every active/);
   draft.variants[0].isActive = false;
   assert.deepEqual(buildVariantConfiguration(draft), { enabled: false, variants: [{ id, value: 'Large', priceUsdCents: 500, stockStatus: 'OUT_OF_STOCK', imageId: null, sortOrder: 0, isActive: false }] });
-  assert.throws(() => buildPatchPayload(configured, { ...draft, isActive: true }), /separate save/);
+  assert.equal(buildPatchPayload(configured, { ...draft, isActive: true })?.isActive, true);
 });
 
 test('duplicate normalized values include archived entries', () => {
@@ -94,10 +94,10 @@ test('duplicate normalized values include archived entries', () => {
   assert.throws(() => buildVariantConfiguration(draft), /Duplicate variant/);
 });
 
-test('variant publication remains disabled and older API variants fail closed', () => {
+test('existing variant products can be published and missing variant data fails closed', () => {
   const draft = draftFromProduct(product); draft.variantsEnabled = true; draft.axisName = 'Size'; draft.isActive = true;
   draft.variants = [{ key: 'a', value: 'Large', priceUsd: '1.00', stockStatus: 'IN_STOCK', imageId: '', isActive: true }];
-  assert.throws(() => buildVariantConfiguration(draft), /Hide the product/);
+  assert.equal(buildPatchPayload(product, draft)?.isActive, true);
   draft.isActive = false;
   assert.throws(() => buildPatchPayload({ ...product, variants: undefined }, draft), /not released/);
 });
@@ -134,7 +134,7 @@ test('atomic variant create sends one POST without initial IDs or images', async
   const saved: AdminProduct = { ...product, variants: { enabled: true, axisName: 'Capacity', representative: null,
     items: [{ id, value: '64 GB', priceUsdCents: 805, stockStatus: 'ON_REQUEST', imageId: null, imageUrl: null, sortOrder: 0, isActive: true }] } };
   const calls: Array<{ method: string; payload: unknown }> = [];
-  const result = await saveProductDraft(undefined, draft, async (method, payload) => { calls.push({ method, payload }); return saved; }, () => {}, async () => true);
+  const result = await saveProductDraft(undefined, draft, async (method, payload) => { calls.push({ method, payload }); return saved; }, undefined, async () => true, async () => true);
   assert.deepEqual(calls, [{ method: 'POST', payload: { slug: 'pixel-one', nameAr: 'منتج', categoryId, brandId, priceUsdCents: 12345,
     variantConfiguration: { enabled: true, axisName: 'Capacity', variants: [{ value: '64 GB', priceUsdCents: 805, stockStatus: 'ON_REQUEST', sortOrder: 0, isActive: true }] } } }]);
   assert.equal(result.variants?.items[0].id, id);
@@ -150,7 +150,7 @@ test('initial images and IDs, invalid prices and publication requests are reject
     { ...draft, variants: [{ ...draft.variants[0], priceUsd: '1.001' }] },
     { ...draft, isActive: true }, { ...draft, condition: 'USED' as const },
   ]) {
-    await assert.rejects(saveProductDraft(undefined, invalid, async () => { calls++; return product; }, () => {}, async () => true), ProductSaveError);
+    await assert.rejects(saveProductDraft(undefined, invalid, async () => { calls++; return product; }, undefined, async () => true, async () => true), ProductSaveError);
   }
   assert.equal(calls, 0);
 });
@@ -158,7 +158,7 @@ test('initial images and IDs, invalid prices and publication requests are reject
 test('atomic creation failures preserve the draft and publication errors', async () => {
   const draft = { ...emptyProductDraft(), slug: 'pixel-one', nameAr: 'منتج', categoryId, brandId, priceUsd: '1.00', variantsEnabled: true, isActive: false, axisName: 'Size', variants: [{ key: 'local', value: 'Large', priceUsd: '2.00', stockStatus: 'IN_STOCK' as const, imageId: '', isActive: true }] };
   const failure = Object.assign(new Error('Conflict'), { code: 'VARIANT_PUBLIC_RELEASE_REQUIRED', status: 409, requestId: 'req' });
-  await assert.rejects(saveProductDraft(undefined, draft, async () => { throw failure; }, () => {}, async () => true), (error: unknown) => error instanceof ProductSaveError && error.draft === draft && !error.created && error.message.includes('must stay hidden') && error.message.includes('req'));
+  await assert.rejects(saveProductDraft(undefined, draft, async () => { throw failure; }, undefined, async () => true, async () => true), (error: unknown) => error instanceof ProductSaveError && error.draft === draft && !error.created && error.message.includes('must stay hidden') && error.message.includes('req'));
 });
 
 test('existing hidden product still saves variant changes with a versioned PATCH', async () => {
@@ -168,7 +168,7 @@ test('existing hidden product still saves variant changes with a versioned PATCH
   await saveProductDraft(product, draft, async (method, payload) => {
     mutations.push({ method, payload });
     return { ...product, variants: { ...product.variants!, enabled: true, axisName: 'Size' } };
-  });
+  }, undefined, undefined, async () => true);
   assert.deepEqual(mutations, [{ method: 'PATCH', payload: { id, expectedUpdatedAt: updatedAt, variantConfiguration: {
     enabled: true, axisName: 'Size', variants: [{ value: 'Large', priceUsdCents: 200, stockStatus: 'ON_REQUEST', sortOrder: 0, isActive: true }],
   } } }]);
@@ -181,7 +181,7 @@ test('simple create applies supported visibility, condition, and stock in a vers
   await saveProductDraft(undefined, draft, async (_method, payload) => {
     calls.push(payload);
     return calls.length === 1 ? { ...product, priceUsdCents: 999, isActive: true, description: { ar: 'منتج', en: 'منتج' } } : product;
-  });
+  }, undefined, undefined, async () => true);
   assert.deepEqual(calls[0], { slug: 'pixel-one', nameAr: 'منتج', priceUsdCents: 999, categoryId, brandId });
   assert.deepEqual(calls[1], { id, expectedUpdatedAt: updatedAt, condition: 'USED', stockStatus: 'ON_REQUEST', isActive: false });
 });
@@ -218,4 +218,82 @@ test('new product fields fail closed without release verification and save as on
   const payloads: unknown[] = [];
   await saveProductDraft(configured, draft, async (_method, payload) => { payloads.push(payload); return configured; }, undefined, undefined, async () => true);
   assert.deepEqual(payloads, [{ id, expectedUpdatedAt: updatedAt, priceUsdCents: 10000 }]);
+});
+
+test('publication is a single versioned PATCH; the API gate and offer conflicts retain the visible draft', async () => {
+  const configured = { ...product, variants: { enabled: true, axisName: 'Size', representative: null, items: [
+    { id, value: 'L', priceUsdCents: 500, stockStatus: 'IN_STOCK' as const, imageId: null, imageUrl: null, sortOrder: 0, isActive: true },
+  ] } };
+  const draft = { ...draftFromProduct(configured), isActive: true };
+  for (const code of ['VARIANT_PUBLIC_RELEASE_REQUIRED', 'VARIANT_OFFER_CONFLICT']) {
+    const writes: unknown[] = [];
+    const reason = Object.assign(new Error('Conflict'), { code, status: 409, requestId: 'gate' });
+    await assert.rejects(saveProductDraft(configured, draft, async (method, payload) => { writes.push([method, payload]); throw reason; }, undefined, undefined, async () => true),
+      (err: unknown) => err instanceof ProductSaveError && err.reason === reason && err.draft === draft && err.message.includes('gate'));
+    assert.deepEqual(writes, [['PATCH', { id, expectedUpdatedAt: updatedAt, isActive: true }]]);
+  }
+});
+
+test('unknown release blocks simple creation, atomic creation and metadata PATCH before mutation', async () => {
+  const draft = draftFromProduct(product);
+  const variant = { ...draft, variantsEnabled: true, axisName: 'Size', variants: [
+    { key: 'new', value: 'L', priceUsd: '2.00', stockStatus: 'IN_STOCK' as const, imageId: '', isActive: true },
+  ] };
+  let writes = 0;
+  for (const [existing, input] of [[undefined, draft], [undefined, variant], [product, { ...draft, nameEn: 'Changed' }]] as const) {
+    await assert.rejects(saveProductDraft(existing, input, async () => { writes++; return product; }, undefined, async () => true, async () => false),
+      (err: unknown) => err instanceof ProductSaveError && err.draft === input && /release could not be verified/.test(err.message));
+  }
+  assert.equal(writes, 0);
+});
+
+test('variant replacements preserve every stored ID and accept image changes only from this product', () => {
+  const imageId = '550e8400-e29b-41d4-a716-446655440062';
+  const existing = { ...product, images: [{ id: imageId, url: 'https://example.com/a', alt: { ar: null, en: null }, sortOrder: 0 }],
+    isActive: true, variants: { enabled: true, axisName: 'Size', representative: null, items: [
+      { id, value: 'L', priceUsdCents: 100, stockStatus: 'IN_STOCK' as const, imageId: null, imageUrl: null, isActive: true, sortOrder: 2 },
+      { id: brandId, value: 'S', priceUsdCents: 200, stockStatus: 'ON_REQUEST' as const, imageId: null, imageUrl: null, isActive: true, sortOrder: 0 },
+    ] } };
+  const draft = draftFromProduct(existing);
+  assert.deepEqual(draft.variants.map((v) => v.id), [brandId, id]);
+  assert.throws(() => buildPatchPayload(existing, { ...draft, variants: draft.variants.slice(0, 1) }), /existing variant IDs/);
+  draft.variants[0].imageId = categoryId;
+  assert.throws(() => buildPatchPayload(existing, draft), /product gallery/);
+  draft.variants[0].imageId = imageId;
+  const patch = buildPatchPayload(existing, draft)!;
+  assert.equal(patch.variantConfiguration?.variants[0].imageId, imageId);
+  assert.equal('isActive' in patch, false);
+  draft.gallery = [];
+  assert.throws(() => buildPatchPayload(existing, draft), /still uses an image/);
+});
+
+test('a stored legacy SKU and empty stored description survive unrelated edits', () => {
+  const legacy = { ...product, sku: 'LEGACY / 42', description: { ar: '', en: '' } };
+  const draft = draftFromProduct(legacy);
+  assert.deepEqual(buildPatchPayload(legacy, { ...draft, isActive: true }), { id, expectedUpdatedAt: updatedAt, isActive: true });
+  assert.throws(() => buildCreatePayload(draft), /SKU/);
+});
+
+test('simple create follow-up preserves the server SKU, translations and metadata', async () => {
+  const draft = { ...emptyProductDraft(), slug: 'pixel-one', nameAr: 'منتج', priceUsd: '5.00', categoryId, brandId, isActive: false };
+  const stored = { ...product, isActive: true, sku: 'SERVER / 42', name: { ar: 'منتج', en: 'Stored name' } };
+  const calls: unknown[] = [];
+  await saveProductDraft(undefined, draft, async (method, payload) => { calls.push([method, payload]); return stored; },
+    undefined, undefined, async () => true);
+  assert.deepEqual(calls, [
+    ['POST', { slug: 'pixel-one', nameAr: 'منتج', priceUsdCents: 500, categoryId, brandId }],
+    ['PATCH', { id, expectedUpdatedAt: updatedAt, isActive: false }],
+  ]);
+});
+
+test('changing product gallery alt text retains stored image order and association IDs', () => {
+  const first = { id: categoryId, url: 'https://example.com/first', alt: { ar: null, en: null }, sortOrder: 1 };
+  const second = { ...first, id: brandId, sortOrder: 2 };
+  const stored = { ...product, images: [second, first] };
+  const draft = draftFromProduct(stored);
+  assert.equal(buildPatchPayload(stored, draft), null);
+  draft.gallery![0].altEn = 'New alt';
+  assert.deepEqual(buildPatchPayload(stored, draft), { id, expectedUpdatedAt: updatedAt, galleryConfiguration: { items: [
+    { id: first.id, altAr: null, altEn: 'New alt' }, { id: second.id, altAr: null, altEn: null },
+  ] } });
 });

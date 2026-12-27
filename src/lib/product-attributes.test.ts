@@ -200,7 +200,7 @@ test('duplicate canonical definitions and incomplete reference IDs are rejected'
   assert.throws(() => buildAttributeConfiguration(product, draft), /valid attribute definition/);
 });
 
-test('unverified attribute changes block all writes including an earlier variant hide', async () => {
+test('unverified combined attribute and variant changes block the entire PATCH', async () => {
   const visible = { ...product, isActive: true };
   const draft = draftFromProduct(visible);
   draft.isActive = false;
@@ -211,4 +211,28 @@ test('unverified attribute changes block all writes including an earlier variant
   let mutations = 0;
   await assert.rejects(saveProductDraft(visible, draft, async () => { mutations++; return visible; }), /extraSpecs/);
   assert.equal(mutations, 0);
+});
+
+test('a public variant family accepts an attribute-only PATCH and retains its visibility', async () => {
+  const visible = { ...product, isActive: true, extraSpecs: { port: 'USB' },
+    variants: { enabled: true, axisName: 'Size', representative: null, items: [
+      { id, value: 'Small', priceUsdCents: 250, stockStatus: 'IN_STOCK' as const, imageId: null, imageUrl: null, sortOrder: 0, isActive: true },
+    ] } };
+  const draft = draftFromProduct(visible);
+  draft.attributes = [];
+  const writes: unknown[] = [];
+  await saveProductDraft(visible, draft, async (method, payload) => { writes.push({ method, payload }); return visible; }, undefined, undefined, async () => true);
+  assert.deepEqual(writes, [{ method: 'PATCH', payload: { id, expectedUpdatedAt: updatedAt, attributeConfiguration: { items: [], createMissing: false } } }]);
+});
+
+test('text value selection keeps the existing association and explicitly controls creation', () => {
+  const draft = draftFromProduct(product);
+  draft.attributes[0] = { ...draft.attributes[0], valueId: undefined, valueAr: 'جديد', valueEn: '' };
+  for (const createMissing of [false, true]) {
+    const configuration = buildAttributeConfiguration(product, { ...draft, attributeCreateMissing: createMissing });
+    assert.equal(configuration.createMissing, createMissing);
+    assert.deepEqual(configuration.items[0], { id: associationId, nameAr: attribute.name.ar, nameEn: attribute.name.en, valueAr: 'جديد', sortOrder: 0 });
+  }
+  draft.attributes[0].nameAr = 'مختلف';
+  assert.throws(() => buildAttributeConfiguration(product, draft), /reference IDs changed/);
 });

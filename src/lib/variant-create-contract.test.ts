@@ -17,6 +17,9 @@ const spec = {
 test('only a published atomic hidden-create contract enables the operation', () => {
   assert.equal(supportsAtomicVariantCreate(spec), true);
   for (const invalid of [null, {}, { ...spec, paths: {} }, { ...spec, components: {} }]) assert.equal(supportsAtomicVariantCreate(invalid), false);
+  const correctedDocs = structuredClone(spec);
+  correctedDocs.paths['/api/admin/products'].post.description = 'Create a hidden variant family.';
+  assert.equal(supportsAtomicVariantCreate(correctedDocs), true);
   const unsafe = structuredClone(spec);
   unsafe.components.schemas.AdminProductInitialVariantConfiguration.properties.variants.items.additionalProperties = true;
   assert.equal(supportsAtomicVariantCreate(unsafe), false);

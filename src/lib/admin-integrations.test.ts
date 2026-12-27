@@ -3,7 +3,7 @@ import test from 'node:test';
 import { ApiError } from './api.ts';
 import { SUPPORTED_MVP_COMMIT } from './backend-version.ts';
 import { normalizeAdminSettings, saveAdminSettings, settingsDraft, settingsPatch } from './admin-settings.ts';
-import { normalizeMedia, uploadMedia, validateImage } from './admin-media.ts';
+import { completeUpload, fetchMedia, normalizeMedia, prepareUpload, rememberUpload, uploadMedia, validateImage } from './admin-media.ts';
 import { fetchResource, normalizeResourceList, resourceDraft, resourcePayload, ResourceMutationUncertain, saveResource } from './admin-resources.ts';
 import { hydrateGallery, serializeGallery } from './gallery.ts';
 import { hydrateServiceContent, serializeServiceContent } from './service-content.ts';
@@ -25,7 +25,7 @@ test('taxonomy responses and payloads preserve IDs, version, and omitted associa
   assert.deepEqual(resourcePayload('categories', clearImage, category), { id, expectedUpdatedAt: date, mediaId: null });
   clearImage.mediaId = id2; assert.throws(() => resourcePayload('categories', clearImage, category));
   const newTag = resourceDraft('use-case-tags'); Object.assign(newTag, { slug: 'gaming', nameAr: 'ألعاب', nameEn: 'Gaming', categoryIds: `${id},${id2}` });
-  assert.deepEqual(resourcePayload('use-case-tags', newTag), { slug: 'gaming', nameAr: 'ألعاب', nameEn: 'Gaming', categoryIds: [id, id2] });
+  assert.deepEqual(resourcePayload('use-case-tags', newTag), { slug: 'gaming', nameAr: 'ألعاب', nameEn: 'Gaming', categoryIds: [id, id2], isActive: false });
   newTag.categoryIds = `${id},${id}`; assert.throws(() => resourcePayload('use-case-tags', newTag));
 });
 
@@ -62,6 +62,15 @@ test('settings validation preserves nullable data and produces minimal versioned
   assert.deepEqual(settingsPatch(item, draft), { id, expectedUpdatedAt: date, storeDescriptionEn: null, usdToSypRate: 120 });
   draft.facebook = 'javascript:alert(1)'; assert.throws(() => settingsPatch(item, draft));
   assert.throws(() => normalizeAdminSettings({ item: { ...settings, phone: undefined } }));
+});
+
+test('settings rate uses the deployed integer range and nullable address and social fields clear independently', () => {
+  const item = { ...settings, addressAr: 'عنوان', instagram: 'https://example.com/store' };
+  const draft = settingsDraft(item);
+  assert.deepEqual(settingsPatch(item, { ...draft, addressAr: '', instagram: '', usdToSypRate: '2147483647' }),
+    { id, expectedUpdatedAt: date, addressAr: null, instagram: null, usdToSypRate: 2147483647 });
+  for (const usdToSypRate of ['0', '1.5', '1e2', '2147483648']) assert.throws(() => settingsPatch(item, { ...draft, usdToSypRate }));
+  assert.throws(() => normalizeAdminSettings({ item: { ...item, updatedAt: '2026-12-26' } }));
 });
 
 test('settings rejects incompatible deployment before writing and surfaces concurrency conflict', async (context) => {
@@ -126,9 +135,151 @@ test('service content validates bilingual arrays and does not fabricate malforme
 });
 
 test('service content and gallery changes preserve unrelated fields in a versioned PATCH', async (context) => {
-  const item = { id, updatedAt: date, slug: 'repair', nameAr: 'صيانة', nameEn: 'Repair', descriptionAr: 'وصف', descriptionEn: 'Description', isActive: false, isFeatured: false, sortOrder: 0 };
+  const item = { id, createdAt: date, updatedAt: date, highlights: [], workflowSteps: [], images: [], shortDescriptionEn: null, shortDescriptionAr: null, slug: 'repair', nameAr: 'صيانة', nameEn: 'Repair', descriptionAr: 'وصف', descriptionEn: 'Description', isActive: false, isFeatured: false, sortOrder: 0 };
   const draft = resourceDraft('services', item); const calls: Array<{ url: string; init?: RequestInit }> = [];
-  context.mock.method(globalThis, 'fetch', async (url: string | URL | Request, init?: RequestInit) => { calls.push({ url: String(url), init }); return String(url).endsWith('/api/version') ? new Response(JSON.stringify({ source: 'VERCEL_GIT_COMMIT_SHA', commit: SUPPORTED_MVP_COMMIT })) : new Response(JSON.stringify({ data: { item: { id, updatedAt: date } } })); });
+  context.mock.method(globalThis, 'fetch', async (url: string | URL | Request, init?: RequestInit) => { calls.push({ url: String(url), init }); return String(url).endsWith('/api/version') ? new Response(JSON.stringify({ source: 'VERCEL_GIT_COMMIT_SHA', commit: SUPPORTED_MVP_COMMIT })) : new Response(JSON.stringify({ data: { item } })); });
   await saveResource('services', draft, item, { items: [] }, { highlights: [{ titleAr: 'ميزة', titleEn: 'Feature', descriptionAr: '', descriptionEn: '' }] });
   assert.deepEqual(JSON.parse(String(calls[1].init?.body)), { id, expectedUpdatedAt: date, galleryConfiguration: { items: [] }, highlights: [{ titleAr: 'ميزة', titleEn: 'Feature', descriptionAr: '', descriptionEn: '' }] });
+});
+
+test('taxonomy creation submits the displayed visibility for every kind', () => {
+  for (const kind of ['categories', 'brands', 'use-case-tags'] as const) {
+    const draft = { ...resourceDraft(kind), slug: 'example', name: 'Example', nameAr: 'مثال', nameEn: 'Example' };
+    for (const isActive of [false, true]) {
+      const payload = resourcePayload(kind, { ...draft, isActive })!;
+      assert.equal(payload.isActive, isActive);
+      assert.equal('name' in payload, kind === 'brands');
+      assert.equal('nameAr' in payload, kind !== 'brands');
+    }
+  }
+});
+
+test('taxonomy associations detach explicitly, preserve unchanged sets and reject invalid hierarchy', () => {
+  const child = { ...category, parentId: id2 };
+  const draft = resourceDraft('categories', child);
+  assert.deepEqual(resourcePayload('categories', { ...draft, parentId: '' }, child), { id, expectedUpdatedAt: date, parentId: null });
+  assert.throws(() => resourcePayload('categories', { ...draft, parentId: id }, child), /parentId/);
+  assert.throws(() => resourcePayload('categories', { ...draft, sortOrder: '' }, child), /sortOrder/);
+  const tag = { ...category, categoryIds: [id, id2] };
+  const tags = resourceDraft('use-case-tags', tag);
+  assert.equal(resourcePayload('use-case-tags', { ...tags, categoryIds: [id2, id].join(', ') }, tag), null);
+  assert.deepEqual(resourcePayload('use-case-tags', { ...tags, categoryIds: '' }, tag), { id, expectedUpdatedAt: date, categoryIds: [] });
+});
+
+test('only an identical file in the same owner/API scope reuses an unresolved upload key', async () => {
+  function png(last: number) { return new File([new Uint8Array([137,80,78,71,13,10,26,10,last])], 'same.png', { type: 'image/png', lastModified: 1 }); }
+  const attempt = await prepareUpload(png(1), 'media-a');
+  rememberUpload({ ...attempt, block: 'MEDIA_UPLOAD_PENDING' });
+  const reopened = await prepareUpload(png(1), 'media-a');
+  assert.equal(reopened.key, attempt.key);
+  assert.equal(reopened.block, 'MEDIA_UPLOAD_PENDING');
+  assert.notEqual((await prepareUpload(png(2), 'media-a')).key, attempt.key);
+  assert.notEqual((await prepareUpload(png(1), 'media-b')).key, attempt.key);
+  completeUpload(attempt.slot);
+  assert.notEqual((await prepareUpload(png(1), 'media-a')).key, attempt.key);
+});
+
+test('upload replay and fresh success process the documented receipt and reject incomplete success', async (context) => {
+  const file = new File([new Uint8Array([255,216,255])], 'a.jpg', { type: 'image/jpeg' });
+  const item = { id, publicId: 'managed/a', url: 'https://example.com/a.jpg', mimeType: file.type, sizeBytes: 3 };
+  let status = 201; let record: unknown = item; let writes = 0;
+  context.mock.method(globalThis, 'fetch', async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).endsWith('/api/version')) return new Response(JSON.stringify({ source: 'VERCEL_GIT_COMMIT_SHA', commit: SUPPORTED_MVP_COMMIT }));
+    writes++; assert.equal(init?.credentials, 'include');
+    assert.deepEqual([...((init?.body as FormData).keys())], ['file']);
+    return new Response(JSON.stringify({ data: { item: record }, requestId: 'trace' }), { status });
+  });
+  assert.deepEqual(await uploadMedia(file, id), item);
+  status = 200; assert.deepEqual(await uploadMedia(file, id), item);
+  record = { ...item, url: null }; await assert.rejects(uploadMedia(file, id), { requestId: 'trace' });
+  await assert.rejects(uploadMedia(file, 'not-a-uuid'));
+  assert.equal(writes, 3);
+});
+
+test('file signatures, 3 MiB boundary and media pagination are enforced before network access', async (context) => {
+  const bytes = new Uint8Array(3 * 1024 * 1024);
+  bytes.set([82,73,70,70,0,0,0,0,87,69,66,80]);
+  await validateImage(new File([bytes], 'a.webp', { type: 'image/webp' }));
+  const mock = context.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected request'); });
+  for (const file of [new File([bytes, 'x'], 'big.webp', { type: 'image/webp' }), new File([bytes], 'bad.jpg', { type: 'image/jpeg' }), new File([], 'empty.png', { type: 'image/png' })]) {
+    await assert.rejects(uploadMedia(file, id));
+  }
+  await assert.rejects(fetchMedia(10001));
+  assert.equal(mock.mock.calls.length, 0);
+});
+
+test('a replacement media ID cannot stand in for an owned image still referenced by a variant', () => {
+  const original = hydrateGallery([{ id, alt: { ar: null, en: null } }])!;
+  assert.throws(() => serializeGallery(original, [{ key: 'replacement', mediaId: id, altAr: null, altEn: null }], [id]), /variant still uses/);
+});
+
+test('offer windows require a real calendar day and an explicit zone; ordering compares instants', () => {
+  const offer = { ...resourceDraft('offers'), productId: id, titleAr: 'عرض', titleEn: 'Offer', priceUsdCents: '101',
+    startsAt: '2028-02-29T23:30:00+03:00', endsAt: '2028-02-29T21:00:00Z' };
+  assert.equal(resourcePayload('offers', offer)?.startsAt, offer.startsAt);
+  assert.equal(resourcePayload('offers', offer)?.priceUsdCents, 101);
+  for (const startsAt of ['2027-02-29T12:00:00Z', '2028-02-30T12:00:00Z', '2028-02-29T12:00:00', '2028-02-29T24:00:00Z']) {
+    assert.throws(() => resourcePayload('offers', { ...offer, startsAt }), /startsAt/);
+  }
+  assert.throws(() => resourcePayload('offers', { ...offer, endsAt: ' 2028-02-29T20:30:00Z ' }), /endsAt/);
+  assert.throws(() => resourcePayload('offers', { ...offer, priceUsdCents: '1.01' }), /priceUsdCents/);
+});
+
+test('offer creation uses a single credentialed POST and propagates server-side price, overlap and variant restrictions', async (context) => {
+  const draft = { ...resourceDraft('offers'), productId: id2, titleAr: 'عرض', titleEn: 'Offer', priceUsdCents: '199',
+    startsAt: '2027-01-01T00:00:00Z', endsAt: '2027-01-02T00:00:00Z' };
+  let code = ''; let writes = 0;
+  context.mock.method(globalThis, 'fetch', async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).endsWith('/api/version')) return new Response(JSON.stringify({ commit: SUPPORTED_MVP_COMMIT, source: 'VERCEL_GIT_COMMIT_SHA' }));
+    writes++;
+    assert.equal(new URL(String(url)).pathname, '/api/admin/offers');
+    assert.equal(init?.credentials, 'include');
+    assert.equal(init?.method, 'POST');
+    const payload = JSON.parse(String(init?.body));
+    assert.deepEqual(payload, { productId: id2, titleAr: 'عرض', titleEn: 'Offer', priceUsdCents: 199, startsAt: draft.startsAt, endsAt: draft.endsAt });
+    if (code) return new Response(JSON.stringify({ error: { code, message: 'Rejected' } }), { status: code === 'INVALID_OFFER' ? 400 : 409 });
+    return new Response(JSON.stringify({ data: { item: { ...payload, id, descriptionAr: null, descriptionEn: null, isEnabled: false,
+      isExclusive: false, state: 'DISABLED', sortOrder: 0, createdAt: date, updatedAt: date } } }), { status: 201 });
+  });
+  await saveResource('offers', draft);
+  for (code of ['INVALID_OFFER', 'OFFER_OVERLAP', 'VARIANT_OFFER_CONFLICT']) {
+    await assert.rejects(saveResource('offers', draft), (error: unknown) => error instanceof ApiError && error.code === code);
+  }
+  assert.equal(writes, 4);
+});
+
+test('banner metadata and lifecycle edits preserve the current image, and blank ordering is not a successful edit', () => {
+  const item = { id, updatedAt: date, imagePublicId: 'existing/banner', isActive: true, sortOrder: 5 };
+  const draft = resourceDraft('banners', item);
+  assert.deepEqual(resourcePayload('banners', { ...draft, isActive: false, destinationUrl: '/services' }, item),
+    { id, expectedUpdatedAt: date, isActive: false, destinationUrl: '/services' });
+  for (const kind of ['offers', 'banners', 'services'] as const) {
+    assert.throws(() => resourcePayload(kind, { ...resourceDraft(kind, item), sortOrder: '' }, item), /sortOrder/);
+  }
+});
+
+test('service JSON containing unrecognized row data stays read-only while unrelated fields remain editable', () => {
+  const legacy = [{ titleAr: 'فحص', titleEn: 'Check', descriptionAr: '', descriptionEn: '', legacyId: 42 }];
+  assert.equal(hydrateServiceContent(legacy), undefined);
+  const item = { id, updatedAt: date, isFeatured: false, highlights: legacy };
+  assert.deepEqual(resourcePayload('services', { ...resourceDraft('services', item), isFeatured: true }, item),
+    { id, expectedUpdatedAt: date, isFeatured: true });
+});
+
+test('banner save retains an uncertain outcome for incomplete receipts and mismatched record IDs', async (context) => {
+  const item = { id, createdAt: date, updatedAt: date, sortOrder: 0, kind: 'PROMO', titleAr: 'بانر', titleEn: 'Banner',
+    isActive: false, subtitleAr: null, subtitleEn: null, imageUrl: 'https://example.com/b.jpg', imagePublicId: 'banner',
+    destinationUrl: null, destinationLabelAr: null, destinationLabelEn: null };
+  let receipt: unknown;
+  let writes = 0;
+  context.mock.method(globalThis, 'fetch', async (url: string | URL | Request, init?: RequestInit) => {
+    if (String(url).endsWith('/api/version')) return new Response(JSON.stringify({ commit: SUPPORTED_MVP_COMMIT, source: 'VERCEL_GIT_COMMIT_SHA' }));
+    assert.equal(init?.method, 'PATCH'); writes++;
+    return new Response(JSON.stringify({ data: { item: receipt }, requestId: 'trace' }));
+  });
+  for (receipt of [{ id, updatedAt: date }, { ...item, id: id2 }]) {
+    await assert.rejects(saveResource('banners', { ...resourceDraft('banners', item), isActive: true }, item),
+      (e: unknown) => e instanceof ResourceMutationUncertain && e.requestId === 'trace');
+  }
+  assert.equal(writes, 2);
 });

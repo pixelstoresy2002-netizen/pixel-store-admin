@@ -2,11 +2,17 @@
 
 ## Deployment and safety
 
-- Verified on 2026-12-26: `GET https://api.pixelstoreonline.com/api/version` returned `edc2b33f3c6a5fc1aba0eabfcf91429aacb9a005`, source `VERCEL_GIT_COMMIT_SHA`. The published OpenAPI version is `1.0.0`; Swagger and Postman were also retrieved.
-- The current shell has no `NEXT_PUBLIC_API_BASE_URL` override or `.env.local`; the source default is the production origin. A separately built or running application could have a different baked-in value.
-- Newly integrated writes and LAP-97 attribute writes check `/api/version` on the configured API immediately before mutation and fail closed for missing, incompatible, or unknown commits. A later backend release needs review and an explicit compatibility update.
-- The effective variant-publication setting is not exposed by the verified public version or settings contracts. The existing frontend publication restriction remains in place.
-- No production write or upload was used for verification. Better Auth, the central API client, and credentialed Admin calls remain in place.
+- On 2026-12-27, the production `GET /api/version` returned `f42833ec64588a6a5d147d881fd910feaaf71123` from `VERCEL_GIT_COMMIT_SHA`. No API base URL override was present in the shell or a local environment file. Built clients check their own configured API origin.
+- OpenAPI 3.1.0 (API version 1.0.0) and Postman listed the same 33 method/path pairs. Swagger returned HTTP 200. The Postman initial variant example omits IDs and images. Its update example supplies a stable variant ID and `expectedUpdatedAt`.
+- Every Admin product, request, resource, settings and upload mutation checks the configured API release before sending. Atomic variant creation also checks the published request schema. Its hidden-create guarantee is attested for the reviewed releases. Wording changes in operation descriptions do not affect the runtime check.
+- Release reads omit credentials, disallow redirects and bypass caches. Protected operations retain Better Auth and the central credentialed API client. For version reads the API echoed both tested Admin origins (`http://localhost:3001` and `https://admin.pixelstoreonline.com`); the public OpenAPI allowed `*`.
+
+### Maintaining the release list
+
+1. Read the configured origin's `/api/version`, `/openapi.json` and `/postman-collection.json`. Compare methods, payloads, responses, error codes and concurrency with the last reviewed release.
+2. Confirm behavior that schemas cannot prove (including atomic inactive creation and omitted-field preservation) with the Backend release owner or reviewed source. A matching operation count alone is insufficient.
+3. Add the exact reviewed SHA in `src/lib/backend-version.ts` and cover it in the release tests. The list includes the previously reviewed `edc2b33f3c6a5fc1aba0eabfcf91429aacb9a005` for compatible rollbacks. Remove revoked builds. Unknown builds, malformed identity and unverifiable origins block writes.
+4. Run the isolated tests and authorized reads. Record the evidence here. Exercise write acceptance separately in an authorized environment.
 
 ## Module status
 
@@ -18,27 +24,124 @@
 | LAP-56 | Protected Admin lists and create/edit/archive or disable flows for offers, banners and services. Service highlights, workflow and gallery updates are supported when existing data can be safely hydrated. | `GET`, `POST`, `PATCH /api/admin/offers`, `/api/admin/banners`, `/api/admin/services` |
 | LAP-55 | Protected singleton settings read/update with optimistic concurrency; request status and notes retain existing versioned updates and historical snapshots. | `GET`, `PATCH /api/admin/settings`; `GET`, `PATCH /api/admin/customer-requests` |
 | LAP-58 | Protected aggregate counts and status breakdown with loading, error and retry states. Offer count semantics follow the published snapshot definition. | `GET /api/admin/analytics` |
-| LAP-96 / LAP-97 | Existing atomic hidden variant create and variant publication restriction remain. Attribute draft editing retains the configured-release check before writes. | `POST`, `PATCH /api/admin/products`; `GET /api/admin/attributes`; `GET /api/version` |
+| LAP-96 / LAP-97 | One atomic hidden create. Existing variant families can change visibility via a single versioned PATCH subject to backend publication and offer checks. Attribute changes preserve stable association IDs, order, and omitted fields. | `POST`, `PATCH /api/admin/products`; `GET /api/admin/attributes`; `GET /api/version` |
+
+## LAP-54 Phase 2 — products and taxonomy (2026-12-27)
+
+| Area | Verified behavior |
+| --- | --- |
+| Products | Protected search, category/brand/condition/visibility filters, five sort keys, both directions and pagination. After a save, the list reloads the current query and recovers the last available page when the result set shrinks. |
+| Creation and lifecycle | Arabic-first create with optional English and optional SKU override. The simple-product follow-up uses the returned product as its baseline and only applies requested visibility, stock or condition changes. Existing legacy SKUs can remain unchanged. Product visibility uses a versioned PATCH. |
+| Product references and fields | Product filters can include inactive references. The editor offers active replacements and preserves existing associations. Existing controls cover integer-cent prices, up to 20 use-case tags, merchandising, nullable laptop specs and the ordered gallery. Gallery updates retain stored ordering and association IDs. |
+| Taxonomy | Categories, subcategories, brands and use-case tags support protected listing, create and versioned update/archive. Creation sends the chosen visibility explicitly. The active category picker supports search, paging, changing/removing a parent and selecting/removing tag associations across pages. It excludes self and direct children as parent choices. The server checks deeper cycles, active references, duplicate identifiers and archive constraints. Conflicts retain drafts and expose a discard-and-reload action. |
+
+- Production identity matched `f42833ec64588a6a5d147d881fd910feaaf71123`. OpenAPI 3.1.0 (API 1.0.0) and Postman each listed 33 operations, including the same product/taxonomy methods. The product schemas are `AdminProductList`, `AdminProductCreateInput`, `AdminProductUpdateInput` and `AdminProduct`. The taxonomy schemas are `AdminTaxonomyList`, `AdminTaxonomyCreate`, `AdminTaxonomyUpdate` and `AdminTaxonomyRecord`.
+- Protected endpoints: `GET|POST|PATCH /api/admin/products` and `GET|POST|PATCH /api/admin/taxonomy/{kind}` for `categories`, `brands` and `use-case-tags`. Writes use the existing release check. Product/gallery/tag edits and taxonomy updates retain `expectedUpdatedAt`. The published lifecycle uses `isActive`; hard DELETE is undocumented.
+- Public reads: `GET /api/content?section=catalog` returned 20 categories, 12 brands and 4 use-case tags. `GET /api/catalog?limit=1` initially returned 503 `CATALOG_UNAVAILABLE`, then 200 with one item. Counts describe public data only. Anonymous Admin list reads for products and all three taxonomy kinds returned 401 `ADMIN_AUTH_REQUIRED`.
+- Acceptance: use an authorized Admin session to verify populated references, parent/tag selections and visibility in both languages. Verify persistence, protected error responses, archive/reference rejection and concurrent updates in authorized staging. No production data was written or uploaded.
+
+## LAP-103 Phase 3 — managed media (2026-12-27)
+
+Production `GET /api/version` identified `f42833ec64588a6a5d147d881fd910feaaf71123` from `VERCEL_GIT_COMMIT_SHA`. OpenAPI 3.1.0 (API 1.0.0), the Postman collection and Swagger returned HTTP 200. The published specification has 33 operations.
+
+| Workflow | Integration |
+| --- | --- |
+| Library | Protected `GET /api/admin/media` accepts `page` (1–10000) and `limit` (1–50). The Admin requests 20 per page. Both READY and PENDING appear in the library. Attachment pickers show READY entries on each returned page. The contract exposes pagination only, with no media DELETE. |
+| Upload | Protected `POST /api/admin/media` requires an allowed origin. The browser sends one multipart `file` through the central credentialed client after validating JPEG/PNG/WebP MIME, signature and the 3 MiB cap. The server chooses the Cloudinary ID. A 201 creation or 200 replay returns `data.item.{id,publicId,url,mimeType,sizeBytes}`; status is confirmed by listing. The UI shows the receipt independently of the subsequent list refresh. |
+| Product and service galleries | Versioned `PATCH /api/admin/products` or `PATCH /api/admin/services` sends the complete ordered `galleryConfiguration.items` only when changed, maximum five. Existing entries use owned image `id`; new entries use READY `mediaId`. Nullable `altAr` and `altEn` allow 500 characters each. Empty list detaches all, subject to server reference checks. |
+| First product image and variant override | “Make first image” moves the selection to position zero. The public demo's primary image matched its first gallery entry; the contract exposes no separate cover-write field. The variant override uses a saved, owned ProductImage ID (or null); a newly attached image must first be saved to receive that ID. Removing a still-referenced image is blocked. |
+| Category and banners | `POST/PATCH /api/admin/taxonomy/categories` and `POST/PATCH /api/admin/banners` accept a selected READY `mediaId`. Category removal is explicit `mediaId: null`; HERO/PROMO creation requires an image. Unchanged associations are omitted on PATCH. Each update keeps `expectedUpdatedAt`. |
+
+**Retry boundary.** Each submitted logical upload gets a random UUID. An unresolved attempt is indexed by configured API, Admin, MIME and file-byte digest. Reselecting identical bytes recovers the same key. Session storage survives reload in the same tab; if it is unavailable, memory covers the current app lifetime only. A confirmed receipt ends the attempt. PENDING requires owner reconciliation before a manual same-key retry. A 409 key conflict is reported without rotating the key or automatically repeating the request.
+
+**Live reads.** An anonymous media list request returned 401 `ADMIN_AUTH_REQUIRED`. The owner's count of 15 READY records has not been independently verified. Public product `pixel-prelaunch-demo-family-a` returned 200 with a two-image gallery; HEAD on its returned primary Cloudinary delivery URL returned 200 `image/jpeg`. This checks public delivery only. No live upload, attachment or deletion was executed.
+
+### One fresh upload — proposed for owner approval
+
+1. Use one original 32×32 RGB PNG of four solid-color squares, `lap-103-acceptance.png`, with filter 0, one uncompressed DEFLATE block and no metadata (3,172 bytes). Confirm authorization, target environment and retention before selecting it.
+2. From the approved Admin origin with an allowlisted session, submit one multipart `file` to `POST /api/admin/media` with one UUID `Idempotency-Key`. Record the environment, request ID and managed-media ID, without cookies or credentials.
+3. Expect HTTP 201 with the five receipt fields. Find the returned ID on the protected list and confirm READY, PNG MIME and size. Check the returned HTTPS Cloudinary delivery URL by HEAD or normal image preview (200, decodable PNG). Leave the asset unattached.
+4. On an ambiguous result, inspect the request ID/list first. At most one owner-authorized replay of the identical bytes with the original UUID is allowed in this plan. A previously completed upload returns 200 with the same managed ID. Stop on PENDING (503) for manual reconciliation or on key conflict (409); never issue a fresh key to force a result.
+5. Local validation rejects oversized or mismatched files before POST. Documented server failures include 400 invalid input/image, 413 size, 415 type, 401/403 auth/origin and 503 configuration/availability. No negative live uploads are part of the test. Retain the unattached record as a named QA fixture. Any cleanup requires a separate owner-managed procedure because the published Admin API has no media deletion operation.
+
+Phase 3 files: `src/components/admin/AdminDashboardClient.tsx`, `AdminResourceManager.tsx`, `MediaManagement.tsx`, `ReadyMediaPicker.tsx`, `GalleryEditor.tsx`, `ProductManagement.tsx`; `src/lib/admin-media.ts`, `gallery.ts`, `admin-integrations.test.ts`, `product-management.integration.test.mjs`; and this document.
+
+## LAP-56 Phase 4 — offers, homepage banners and services (2026-12-27)
+
+Production returned HTTP 200 for `/api/version`, `/openapi.json`, `/postman-collection.json` and Swagger `/docs`. The version endpoint identified `f42833ec64588a6a5d147d881fd910feaaf71123` from `VERCEL_GIT_COMMIT_SHA`. OpenAPI 3.1.0, API version 1.0.0, and Postman document the following nine operations. Each list uses `page` and `limit`. Writes require the allowed Admin origin and Better Auth cookie. Each PATCH sends the record ID, the loaded `expectedUpdatedAt` and changed fields. POST returns 201 and PATCH returns 200 with the corresponding Admin item in `data.item`.
+
+| Resource and methods | Confirmed behavior |
+| --- | --- |
+| `GET/POST/PATCH /api/admin/offers` | Search by `q`, filter by `state`. The UI displays the returned state and server snapshot `asOf`, with UTC shown for the schedule. Creation uses an existing product ID, integer USD cents and explicitly zoned dates. New offers default to disabled. PATCH can toggle `isEnabled`; the product association is immutable. The server checks the product base price, variant eligibility and overlapping enabled windows. |
+| `GET/POST/PATCH /api/admin/banners` | Filter by `kind` and `active`. Both HERO and PROMO support bilingual titles, subtitles and destination labels, a documented internal destination, ordering and visibility. Creation uses a READY selection from `GET /api/admin/media`. Metadata edits omit media, preserving the image. Archiving sets `isActive: false`. The server counts inactive records toward the five HERO and two PROMO limits. |
+| `GET/POST/PATCH /api/admin/services` | Search by `q`, filter by `active`. Bilingual content, ordered highlights and workflow steps, featured state, ordering and visibility are editable. Each content array supports up to 20 items. Descriptions can be empty on highlights and are required on workflow steps. Gallery updates use up to five ordered owned IDs or READY media IDs and nullable bilingual alt text. Unchanged content and galleries are omitted. Archiving sets `isActive: false`. |
+
+The offer editor rejects invalid calendar dates, including rollover dates, and compares zoned instants. Clearing an existing sort order reports validation. Save errors distinguish field validation, access/origin denial, offer restrictions, banner capacity and conflicts. A malformed save receipt or a receipt for another record retains the draft and blocks resubmission. Closing that draft reloads the list. Service content with unrecognized row properties is protected from lossy replacement. The published lifecycle for these resources has no DELETE.
+
+Phase 4 verification passed TypeScript, ESLint, all 138 isolated tests, a 17-test focused run, an isolated production build and `git diff --check`. The workspace `next-env.d.ts` retained its SHA-256. The build reported a temporary-copy lockfile warning and Git reported line-ending warnings.
+
+### Bounded owner acceptance (pending)
+
+Public `GET /api/content?section=offers`, `section=homepage` and `section=services` returned 200. Each protected list returned 401 `ADMIN_AUTH_REQUIRED` with no session. The following candidates come from those public reads. In the authorized acceptance environment, locate the same fixture on its protected list, confirm owner approval and capture its original fields and version. If it is missing, skip the test. Do not provision a duplicate.
+
+| Proposed record | One reversible PATCH | Expected result and protected readback |
+| --- | --- | --- |
+| Temporary test offer `68bb34b3-c8cc-4e72-8104-2972ef7e9300` | `PATCH /api/admin/offers` with a temporary English description, ID and current version. Keep price, enabled state and window untouched. | 200, same ID and submitted description. Locate it using `GET /api/admin/offers`; check price, product ID, window and the state supplied for the new `asOf`. |
+| Temporary HERO banner `bea8fd31-d033-43c7-ba76-dd2b30d5d98d` | `PATCH /api/admin/banners` with a temporary English subtitle, ID and current version. | 200. Use `GET /api/admin/banners?kind=HERO` to verify the subtitle, unchanged `imagePublicId`, destination, order and visibility. |
+| Service `cooling-solutions`, ID `18d20e93-ccbd-4bb5-b317-29beca90e8ff` | On the owner-approved test copy, `PATCH /api/admin/services` with a temporary short English description, ID and current version. | 200. Use `GET /api/admin/services?q=cooling-solutions` to verify the description and compare ordered highlights, workflow, image IDs, alt text and visibility with the baseline. |
+
+Restore each original field (including null) with one PATCH using the version from its confirmed edit, then read back once to confirm restoration. Stop on concurrent changes or an uncertain receipt and reconcile through a protected GET before any further write. This plan needs at most two successful PATCHes per module. Creation, overlap/limit rejection and gallery attachment are covered locally without creating more pre-launch records.
+
+## LAP-55 Phase 5 — store settings and customer requests (2026-12-27)
+
+Production `GET /api/version` returned `f42833ec64588a6a5d147d881fd910feaaf71123` from `VERCEL_GIT_COMMIT_SHA`. The configured client used the production default. OpenAPI 3.1.0 (API 1.0.0), Postman and Swagger returned 200. OpenAPI and Postman list the same five Phase 5 operations. Protected reads require an approved Better Auth session. Both PATCH operations require the allowed Admin origin, record ID, `expectedUpdatedAt` and at least one editable field.
+
+| Endpoint | Deployed contract and local behavior |
+| --- | --- |
+| `GET /api/admin/settings` | Reads and validates the singleton `data.item` as `AdminSettings`. A missing record (404) and duplicate singleton records (409 on GET) have distinct feedback and retry. |
+| `PATCH /api/admin/settings` | `AdminSettingsUpdate` supports `storeNameAr/En`, `storeDescriptionAr/En`, `phone`, `whatsapp`, `email`, `addressAr/En`, `facebook`, `instagram` and integer `usdToSypRate` (1–2147483647). Nullable fields support explicit clearing. Location is represented by bilingual addresses. The release exposes no map URL or coordinates. A valid full 200 receipt for the same record becomes the new baseline, including its version. A stale or unconfirmed write keeps the draft and offers an explicit discard-and-reload. Descriptions and addresses retain line breaks. |
+| `GET /api/admin/customer-requests` | Validates `AdminCustomerRequestList`, its pagination and each nested historical snapshot. Supports `q` (120 characters), `status`, `page` (1–10000) and `limit` (1–50). The UI retains server order and recovers the last available page after results shrink. Statuses are NEW, CONTACTED, IN_PROGRESS, COMPLETED and CANCELLED. No sort parameter is published. |
+| `PATCH /api/admin/customer-requests` | Explicit save sends changed `status` and/or nullable `adminNotes` (maximum 2000 characters). Only a complete matching `AdminCustomerRequest` receipt confirms success and triggers a list refresh. Errors preserve the draft. The server handles validation and conflicts; no transition graph is published. Product name, SKU, optional variant and currency snapshots come from the inquiry DTO. The decimal-string SYP amount retains integer precision. |
+
+## LAP-58 Phase 5 — dashboard analytics
+
+`GET /api/admin/analytics` supplies the complete `AdminAnalytics` snapshot in `data`. The overview shows total/active products, total requests and all five status counts, active offers, active services, and the zoned `asOf` timestamp. Active products and services use `isActive`. Offers use the enabled schedule including the start and excluding the end, independent of product visibility and discount validity. Zero counts render in both languages. A missing metric or invalid timestamp reaches the error/retry UI. A slower retry cannot replace a newer snapshot.
+
+### Remaining Phase 5 acceptance
+
+Local verification passed TypeScript, ESLint, 146 isolated tests (including eight new tests), a separate 23-test focused run, and an isolated production build. The workspace `next-env.d.ts` retained its original SHA-256. The build reported the expected temporary-copy lockfile warning.
+
+- **Authenticated reads.** In the authorized Admin session read the singleton settings, the filtered request list (`status=CANCELLED`) and analytics. Compare the rendered values to the corresponding response, using the two owner-reported synthetic requests only for readback of their retained snapshots. No credentials or customer details need to be recorded. Anonymous GETs on all three endpoints returned 401 `ADMIN_AUTH_REQUIRED`; that establishes the authentication boundary only.
+- **Interactive checks.** Inspect the same screens in Arabic and English, on desktop and mobile. Check keyboard labels, ordering, the status filter, historical amounts, multiline settings and the analytics timestamp. A temporary unsaved settings description may be discarded locally. Leave the retained inquiries untouched.
+- **Write acceptance.** The Backend owner already confirmed request status and note writes. No repeat mutation, new inquiry or customer contact is needed. Settings serialization, double-submit protection, conflict recovery and server-authoritative save responses are covered by isolated tests. Any future end-to-end settings write requires explicit owner authorization and a suitable test environment. No change to commercial rates, prices or contact details is needed for this acceptance.
 
 ## Remaining verification and owner actions
 
-- Confirm the deployed variant-publication setting before any change to the frontend publication restriction.
+- Safe reads on 2026-12-27: `GET /api/products/pixel-prelaunch-demo-family-{a,b,c}` returned each matching slug with its enabled axis, three ordered public choices, independent integer-cent prices, stock states and image URLs. All three had empty attribute lists. The first catalog page contained five products with populated attributes, including `rog-strix-g16` and `redragon-k617`.
+- Without a dedicated Admin session, `GET /api/admin/products?limit=1`, `/api/admin/attributes?limit=1` and `/api/admin/media?limit=1` each returned 401 `ADMIN_AUTH_REQUIRED`. Complete protected reads of populated products, canonical pairs, and READY media using an authorized session. Public image URLs alone do not establish managed-media status.
+- The owner approved variant publication. Public reads establish visibility of existing families. A server-side publication gate or offer conflict can still reject a PATCH. Complete write acceptance on authorized staging for publication, image changes, attribute replacement and conflicts. No production writes, uploads, database access or personal browser profile were used.
 - Verify the Admin origin, Better Auth allowlist, Cloudinary configuration and ManagedMedia migration in the target environment. The code handles permission/configuration failures, but these environment settings were not proven by a protected browser session.
 - PENDING media uploads require manual reconciliation; the documented API does not provide a reconciliation or asset-deletion operation.
-- The category/banner form accepts a managed-media ID; the backend verifies that the asset is READY. Product and service galleries offer a paginated READY-media picker.
+- Category, banner, product and service attachment controls share the paginated READY-media picker; the backend validates readiness and ownership.
 - Legacy service highlights/workflow data that does not match the documented bilingual array shape remains uneditable and is omitted from unrelated updates rather than replaced.
 - Run authenticated browser QA for Arabic/English, keyboard focus, file upload, category/tag associations, all forms, and conflict handling against an authorized non-production environment. Actual production mutations and uploads were not tested.
-- Existing uncommitted work remains on `main`. No commit, push or deployment was performed.
 
-## Verification
+## Verification through Phase 3
 
 - `npm run typecheck`: passed.
 - `npm run lint`: passed.
-- `npm test`: 108 passed, 0 failed. Tests use isolated API responses and do not mutate production.
+- `npm test`: 130 passed, 0 failed. The separately run Phase 3 upload, gallery and attachment regression subset passed 20/20. Tests use isolated API responses and do not mutate production.
 - `npm run build`: passed in an isolated copy to protect the existing `next-env.d.ts`; Next.js reported multiple lockfiles because of that temporary copy.
 - `git diff --check`: passed, with Git line-ending warnings.
 
-## Files changed for this integration
+## Phase 1 changes on 2026-12-27
+
+- `src/lib/backend-version.ts`, `variant-create-contract.ts` and `src/components/admin/RequestManagement.tsx` cover deployment compatibility.
+- `src/lib/product-editor.ts`, `product-localization.ts`, `src/components/admin/ProductManagement.tsx` and `ProductAttributesEditor.tsx` cover guarded saves, explicit publication, stable variants/images, and canonical or text-based attribute edits.
+- Regression tests changed in `src/lib/backend-version.test.ts`, `variant-create-contract.test.ts`, `product-editor.test.ts`, `product-attributes.test.ts`, `attribute-references.integration.test.mjs` and `product-management.integration.test.mjs`.
+- Documentation changed in `README.md` and `ADMIN_WRAP_UP.md`.
+
+## Earlier MVP integration files
 
 - `ADMIN_WRAP_UP.md`, `README.md`, `package.json`.
 - `src/components/admin/AdminDashboardClient.tsx`, `AdminResourceManager.tsx`, `AdminSettingsView.tsx`, `DashboardOverview.tsx`, `GalleryEditor.tsx`, `MediaManagement.tsx`, `ProductAttributesEditor.tsx`, `ProductManagement.tsx`, `ProductTagPicker.tsx`, `SafeImage.tsx`, `ServiceContentEditor.tsx`.

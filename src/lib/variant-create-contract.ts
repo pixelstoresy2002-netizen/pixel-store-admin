@@ -16,9 +16,7 @@ export function supportsAtomicVariantCreate(spec: unknown): boolean {
   const initial = property(schemas, 'AdminProductInitialVariantConfiguration');
   const variants = property(initial, 'properties', 'variants');
   const item = property(variants, 'items');
-  const description = property(spec, 'paths', '/api/admin/products', 'post', 'description');
   return property(spec, 'paths', '/api/admin/products', 'post', 'requestBody', 'content', 'application/json', 'schema', '$ref') === '#/components/schemas/AdminProductCreateInput' &&
-    typeof description === 'string' && /atomically/i.test(description) && /inactive product/i.test(description) &&
     property(create, 'properties', 'variantConfiguration', '$ref') === '#/components/schemas/AdminProductInitialVariantConfiguration' &&
     property(initial, 'additionalProperties') === false && contains(property(initial, 'required'), ['enabled', 'axisName', 'variants']) &&
     property(initial, 'properties', 'enabled', 'const') === true && property(initial, 'properties', 'axisName', 'type') === 'string' &&

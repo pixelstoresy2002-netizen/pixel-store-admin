@@ -4,7 +4,8 @@ export class ServiceContentError extends Error {}
 function validItem(value: unknown): value is ServiceContentItem {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const item = value as Record<string, unknown>;
-  return typeof item.titleAr === 'string' && typeof item.titleEn === 'string' && typeof item.descriptionAr === 'string' && typeof item.descriptionEn === 'string';
+  // Reads accept legacy JSON, but writes replace the entire array using four fields.
+  return Object.keys(item).length === 4 && typeof item.titleAr === 'string' && typeof item.titleEn === 'string' && typeof item.descriptionAr === 'string' && typeof item.descriptionEn === 'string';
 }
 export function hydrateServiceContent(value: unknown): ServiceContentRow[] | undefined {
   if (!Array.isArray(value) || value.length > 20 || !value.every(validItem)) return undefined;

@@ -13,6 +13,10 @@ test('overview links to existing management sections in both languages', () => {
 test('analytics validates full backend snapshot including every request status', () => {
   const data = { products: { total: 7, active: 4 }, customerRequests: { total: 3, byStatus: { NEW: 1, CONTACTED: 1, IN_PROGRESS: 0, COMPLETED: 1, CANCELLED: 0 } }, offers: { active: 2 }, services: { active: 1 }, asOf: '2026-12-26T00:00:00Z' };
   assert.deepEqual(normalizeAnalytics(data), data);
+  for (const asOf of ['1', '2026-12-26', '2026-02-30T10:00:00Z', '2026-12-26T10:00:00']) {
+    assert.throws(() => normalizeAnalytics({ ...data, asOf }), InvalidAnalyticsResponse);
+  }
+  assert.equal(normalizeAnalytics({ ...data, asOf: '2026-12-26T10:00:00+03:00' }).asOf, '2026-12-26T10:00:00+03:00');
   for (const invalid of [null, {}, { ...data, products: { total: -1, active: 0 } }, { ...data, customerRequests: { total: 3, byStatus: {} } }, { ...data, asOf: 'bad' }]) assert.throws(() => normalizeAnalytics(invalid), InvalidAnalyticsResponse);
 });
 

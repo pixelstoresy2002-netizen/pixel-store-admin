@@ -41,8 +41,8 @@ export type AdminProduct = {
   updatedAt: string;
 };
 export type ProductReferences = {
-  categories: Array<{ id: string; parentId: string | null; slug: string; nameAr: string; nameEn: string }>;
-  brands: Array<{ id: string; slug: string; name: string }>;
+  categories: Array<{ id: string; parentId: string | null; slug: string; nameAr: string; nameEn: string; isActive: boolean }>;
+  brands: Array<{ id: string; slug: string; name: string; isActive: boolean }>;
 };
 export type Pagination = { page: number; limit: number; total: number; totalPages: number };
 export type AdminCustomerRequest = {

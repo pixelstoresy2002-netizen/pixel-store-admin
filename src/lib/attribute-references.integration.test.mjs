@@ -59,7 +59,7 @@ test('read-only references offer retry and pagination without modifying the draf
 test('editable draft supports canonical selection, explicit text creation, ordering and removal', async (context) => {
   const reference = { definitionId: '550e8400-e29b-41d4-a716-446655440012', valueId: '550e8400-e29b-41d4-a716-446655440013', name: { ar: 'اتصال', en: null }, value: { ar: 'لاسلكي', en: 'Wireless' } };
   const alternate = { ...reference, valueId: '550e8400-e29b-41d4-a716-446655440014', value: { ar: 'سلكي', en: 'Wired' } };
-  const product = { id: 'p', sku: 'SKU', slug: 'item', name: { ar: 'منتج', en: 'Product' }, description: { ar: 'وصف', en: 'Description' }, condition: 'NEW', isActive: false, stockStatus: 'IN_STOCK', priceUsdCents: 100, category: { id: 'c' }, brand: { id: 'b' }, variants: { enabled: false, axisName: null, items: [], representative: null }, attributes: [], updatedAt: '2026-12-01T00:00:00Z' };
+  const product = { id: 'p', sku: 'SKU', slug: 'item', name: { ar: 'منتج', en: 'Product' }, description: { ar: 'وصف', en: 'Description' }, condition: 'NEW', isActive: false, stockStatus: 'IN_STOCK', priceUsdCents: 100, category: { id: 'c' }, brand: { id: 'b' }, variants: { enabled: false, axisName: null, items: [], representative: null }, attributes: [{ ...reference, id: '550e8400-e29b-41d4-a716-446655440016', sortOrder: 0 }], updatedAt: '2026-12-01T00:00:00Z' };
   context.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ data: { items: [reference, alternate], pagination: { page: 1, limit: 50, total: 2, totalPages: 1 } } }), { status: 200 }));
   let latest;
   function Harness({ lang }) { const [draft, setDraft] = React.useState(() => draftFromProduct(product)); latest = draft; return React.createElement(Editor, { product, draft, lang, onChange: setDraft }); }
@@ -67,7 +67,13 @@ test('editable draft supports canonical selection, explicit text creation, order
   await act(async () => { renderer = TestRenderer.create(React.createElement(Harness, { lang: 'en' })); });
   await act(async () => { button(renderer, 'Browse canonical attributes').props.onClick(); await wait(); });
   await act(async () => { await wait(); });
+  await act(async () => { button(renderer, 'Enter a value by text').props.onClick(); });
+  assert.equal(latest.attributes[0].valueId, undefined);
+  assert.equal(latest.attributes[0].id, product.attributes[0].id);
+  assert.ok(renderer.root.findByProps({ 'aria-label': 'Arabic definition 1' }).props.readOnly);
+  await act(async () => { renderer.root.findByProps({ 'aria-label': 'Remove 1' }).props.onClick(); });
   await act(async () => { button(renderer, 'Add existing pair').props.onClick(); });
+  assert.equal(latest.attributes[0].id, product.attributes[0].id);
   assert.equal(latest.attributes[0].definitionId, reference.definitionId);
   assert.equal(button(renderer, 'Selected').props.disabled, true);
   await act(async () => { button(renderer, 'Use this value').props.onClick(); });

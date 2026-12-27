@@ -1,4 +1,5 @@
 import type { Language } from '../types/api.ts';
+import { isApiDateTime } from './api-date-time.ts';
 import { apiRequest } from './api.ts';
 
 export type AdminAnalytics = { products: { total: number; active: number }; customerRequests: { total: number; byStatus: Record<'NEW' | 'CONTACTED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED', number> }; offers: { active: number }; services: { active: number }; asOf: string };
@@ -10,7 +11,7 @@ export function normalizeAnalytics(value: unknown): AdminAnalytics {
   const statuses = value.customerRequests.byStatus;
   if (!count(value.customerRequests.total) || !['NEW', 'CONTACTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'].every((key) => count(statuses[key])) ||
       !object(value.offers) || !count(value.offers.active) || !object(value.services) || !count(value.services.active) ||
-      typeof value.asOf !== 'string' || !Number.isFinite(Date.parse(value.asOf))) throw new InvalidAnalyticsResponse('Invalid analytics response');
+      !isApiDateTime(value.asOf)) throw new InvalidAnalyticsResponse('Invalid analytics response');
   return value as AdminAnalytics;
 }
 export async function fetchAnalytics(signal?: AbortSignal): Promise<AdminAnalytics> {
