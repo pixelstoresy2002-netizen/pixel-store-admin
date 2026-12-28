@@ -1,4 +1,6 @@
-export const apiBaseUrl = (process.env.NEXT_PUBLIC_API_BASE_URL || 'https://api.pixelstoreonline.com').replace(/\/$/, '');
+const useLocalProxy = process.env.NODE_ENV === 'development' && process.env.PIXEL_CLIENT_LOOPBACK === '1';
+export const apiBaseUrl = useLocalProxy ? 'http://localhost:3001' :
+  (process.env.NEXT_PUBLIC_API_BASE_URL || 'https://api.pixelstoreonline.com').replace(/\/$/, '');
 
 export type ApiEnvelope<T> = { requestId?: string; data?: T; error?: { code?: string; message?: string } };
 
@@ -27,6 +29,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}, signal
       ...init,
       signal,
       credentials: 'include',
+      ...(useLocalProxy && { cache: 'no-store' }),
       headers: { accept: 'application/json', ...init.headers },
     });
   } catch (error) {

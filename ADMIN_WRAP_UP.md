@@ -1,5 +1,81 @@
 # Admin MVP integration status
 
+## Final acceptance result — 2026-12-28
+
+This result supersedes the earlier pending-write and restoration checkpoints below.
+
+**Release.** Local `main` and the live GitHub `main` both identified `b7b657cb887068115ff49ed982559bab7c3c7e25`. The production Admin returned HTTP 200 and the same Next build ID `ioqifaBExw8liasGmPAI4` previously mapped by the owner to Vercel deployment `FNVz4AqD3P5wdNCTYzGqw2vgFNhi`. Production `GET /api/version` returned 200 with `f42833ec64588a6a5d147d881fd910feaaf71123` from `VERCEL_GIT_COMMIT_SHA`. The localhost proxy is an uncommitted working-tree change. The browser exercised the deployed Admin origin and its direct API, and the automated suite exercised the current local tree.
+
+### Production write receipts and restoration
+
+All business edits used the existing production Admin forms, stable record IDs and versioned PATCH flow. The browser exposed the form outcome and independent authenticated GET responses. Exact PATCH and upload POST status codes were unobserved. The earlier product PATCH was never replayed to obtain its status.
+
+| Record | Persisted change and final evidence |
+| --- | --- |
+| Family A, `17fdcef9-9f6d-478d-b540-651fc797e63a` | Preflight exactly matched the last accepted write at `2026-12-28T14:46:36.693Z`. Restored visibility, removed Office and reversed the first-two variant swap in one save. A read during completion briefly showed the old version; subsequent protected GET showed the restored version `15:28:12.484Z` and public GET returned the expected slug. No second save was sent for this restoration. |
+| Variant and gallery detail | Restored IDs in order: `5c45e4ec-b1c2-403f-929d-beade6379021`, `42eb8707-9763-4bd1-991b-c3659c592e6d`, `c1834bf9-2ed3-4f6d-a527-2bb3b7dfdd51`. Prices 2000/2500/3000 USD cents and stock IN_STOCK/ON_REQUEST/OUT_OF_STOCK matched the baseline. All three remained active. Gallery IDs `5ac86629-af03-4655-8a3b-a14d9f800084` and `a279afc5-e56a-47ea-9359-2c6913386089` retained their order; the first variant retained the second image override. The other variant changes were limited to order and server timestamps. |
+| LAP-97 attributes | After the initial restoration, hid only Family A to keep temporary QA content off the storefront. Added the existing Weight pair `aaa1a806-4c65-4bd7-adf5-28b47b599683` / `e8bb649a-8723-4353-b0da-7e2fc70d2629`. Protected readback at `15:29:20.003Z` differed only in attributes and parent timestamp; association ID `f18b044c-49fa-4648-aef8-befa4bf3c4c1` persisted on reopening the editor. Removed that association and restored visibility. Final protected version `15:29:46.813Z` matched the first restored DTO in every field except `updatedAt`, including empty attributes/tags, variants and gallery. Public detail returned the correct visible slug and zero attributes. No canonical record was created. |
+| LAP-54 taxonomy | The production product-to-Office relationship and its removal were verified by protected reads. The independent Office-to-Laptops category update remains staging-only per owner approval. No authorized staging target or matching fixture was supplied. |
+| Offer `68bb34b3-c8cc-4e72-8104-2972ef7e9300` | `PATCH /api/admin/offers`: null → temporary English description → null. Protected reads confirmed versions `15:30:30.492Z` and `15:30:33.381Z`. The complete restored row differed only by `updatedAt`, including price, product, enabled state and schedule. |
+| HERO `bea8fd31-d033-43c7-ba76-dd2b30d5d98d` | `PATCH /api/admin/banners`: temporary English subtitle → original stored subtitle. Protected readback versions `15:30:45.451Z` and `15:30:49.170Z`. Final comparison differed only by `updatedAt`, including image, destination and ordering. |
+| Cooling service `18d20e93-ccbd-4bb5-b317-29beca90e8ff` | `PATCH /api/admin/services`: temporary English short description → original full text. Protected readback versions `15:31:02.201Z` and `15:31:06.031Z`. Final comparison differed only by `updatedAt`, including gallery, highlights and workflow. |
+
+### ManagedMedia
+
+The protected list contained 15 records before upload, with no PNG of the fixture size. Submitted the previously approved `qa/fixtures/lap-103-acceptance.png` once through the Admin form (`POST /api/admin/media`). The form used its existing per-attempt idempotency handling. No retry was performed. The “Image saved” receipt and protected list agreed:
+
+| Field | Observed value |
+| --- | --- |
+| ManagedMedia ID | `d3b2a788-1987-4c2c-9fb6-5723516a54ae` |
+| Public ID | `pixel-store/prelaunch/d3b2a788-1987-4c2c-9fb6-5723516a54ae` |
+| Type, size and status | `image/png`, 3,172 bytes, READY; list grew from 15 to 16 with exactly one new ID. |
+| Delivery | The receipt and library both decoded the [returned PNG](https://res.cloudinary.com/eg8a5nuc/image/upload/v1798472168/pixel-store/prelaunch/d3b2a788-1987-4c2c-9fb6-5723516a54ae.png) at 32×32. Independent HEAD returned HTTP 200 with `image/png`. |
+| Association state | ID visible in product, category, banner and service media pickers. The cooling gallery was at capacity and its Add control was disabled. No picker selection or association save was made. Retain the single unattached QA asset. |
+
+### Regression checks and release decisions
+
+The final protected analytics snapshot returned 27 total/active products, 2 requests, 2 active offers and 3 active services. The Scheduled filter matched the single scheduled offer; the other offers were two ACTIVE and one EXPIRED. Both cancelled inquiries remained untouched, with their historical SKU and SYP amounts present. Settings displayed the stored Arabic store name. English LTR and Arabic RTL were observed. The earlier accepted responsive, loading, empty and error checks still apply. The final RTL browser measurement was 1280 CSS pixels, so the earlier 360-pixel check supplies the narrow-screen evidence. Final production sign-out returned the browser to login, `get-session` returned null and analytics returned `ADMIN_AUTH_REQUIRED`.
+
+The local proxy fix was separately browser-verified on localhost with the deployed `pixel-store-admin` cookie namespace: fresh sign-in, reload, current session/user, protected analytics, sign-out and protected denial. Final verification passed TypeScript, ESLint, **157/157 tests** with zero skipped, production build, full npm audit (zero findings, 464 dependencies) and `git diff --check`. The production routes manifest had zero rewrites. The isolated build emitted a temporary second-lockfile warning. The existing workspace `next-env.d.ts` SHA-256 was preserved. No source files were changed in this acceptance run.
+
+| Decision | Result | Outstanding acceptance |
+| --- | --- | --- |
+| CLIENT DEMO READY (full scope) | NO | All 15 service gallery previews still display “Image unavailable”. The three services each return five root-relative SVG paths, with positions 0–4 and English alt text on all five. HEAD for the returned `/assets/services/cooling-1.svg` again returned 404 on both Admin and API origins. Backend/content owner must supply valid delivery references; recheck all 15 previews, order and alt text in Admin. |
+| MVP OPERATIONAL READINESS (full scope) | NO | Product, variant, attribute, content-text and media writes passed. Service image delivery is unresolved. If separate taxonomy-side write acceptance is required, the owner must supply the authorized staging copy of Office and Laptops. |
+| COMMERCIAL LAUNCH READINESS | NO | Full-scope operational acceptance remains open. The prelaunch test content and retained QA asset require the owner's commercial release decision. |
+
+**Linear recommendation.** LAP-96/97 product acceptance, LAP-103 upload/library/pickers, LAP-55 requests/settings and LAP-58 analytics are eligible for closure within the agreed MVP scope. Record the passed product and taxonomy relationship on LAP-54; leave any required standalone taxonomy acceptance pending staging. Record offers, banners and service text as passed on LAP-56 and keep the service-gallery delivery item open. Prior LAP-30/46 UI checks retain their existing acceptance. No Linear status was changed. The owner may review and commit the separate localhost fix when desired. All temporary business edits have been restored, and no further production cleanup was authorized.
+
+## Post-remediation production acceptance — 2026-12-28
+
+The checkout started clean on `main` at `b7b657cb887068115ff49ed982559bab7c3c7e25`. The owner confirmed in Vercel that `admin.pixelstoreonline.com` is the production alias of the [successful deployment for this SHA](https://vercel.com/pixelstoresy2002-5692/pixel-store-admin/FNVz4AqD3P5wdNCTYzGqw2vgFNhi). The hostname served Next build `ioqifaBExw8liasGmPAI4`. The deployed revision pins the remediated dependencies.
+
+Production `GET /api/version` reported `f42833ec64588a6a5d147d881fd910feaaf71123` from `VERCEL_GIT_COMMIT_SHA`. Swagger, OpenAPI 3.1.0 (API 1.0.0) and Postman returned 200. The latter two published the same 33 method/path pairs. Anonymous reads returned 200/null for `/api/auth/get-session` and 401 `ADMIN_AUTH_REQUIRED` for products and analytics.
+
+### Live reads on the Admin production hostname
+
+The isolated browser initially retained its authorized session across a full reload and module navigation. The owner then requested a fresh sign-in test. After signing out, the same browser reached `/login`, returned literal null from `get-session` and received `ADMIN_AUTH_REQUIRED` from protected analytics. The owner signed in directly from the blank login form. The dashboard reappeared on the production origin, survived reload and returned the protected product list.
+
+| Module | Current acceptance evidence |
+| --- | --- |
+| Dashboard | The authenticated analytics snapshot at `2026-12-28T14:36:38.460Z` and UI agreed on 27 total and active products, 2 requests, 2 active offers, 3 active services and status counts 0/0/0/0/2. The UI rendered a zoned snapshot time. |
+| Products and taxonomy | Protected product pages returned 20 + 7 records. The UI reached page 2, changed price sorting, returned zero results for an unmatched search and reset to 27. All 20 category, 12 brand and 4 tag IDs appeared in the corresponding UI lists. Category choices included parent/child paths. |
+| Variants and attributes | Family A matched the active, untagged, empty-attribute baseline. Its three ordered stable variant IDs, distinct prices and availability, image override and two gallery IDs appeared in the editor. The canonical index returned five pairs including the approved Weight IDs. The create draft showed the hidden-create notice and retained Arabic text across a language change. The draft was cancelled. |
+| Media | The protected list returned 15 READY records. The library displayed all 15 IDs and their previews decoded. The approved original PNG has signature 89504e470d0a1a0a, dimensions 32×32, RGB8, 3,172 bytes and SHA-256 `c3f1ae1047839d1b5b5b1c5b536e71fe4549b401333413829974727d81d615fd`. No baseline media record had both this MIME and size. |
+| Offers and banners | All four offer IDs and five banner IDs matched. The approved offer editor exposed its schedule, enabled flag and price of 8,200 cents. The HERO editor showed the subtitle, destination, order and picker. All five banner previews decoded. |
+| Services | All three IDs matched. The cooling editor exposed its five gallery rows, bilingual content, featured flag, highlights and workflow. Each service returned five root-relative `/assets/services/*.svg` paths. The UI showed “Image unavailable”. A HEAD for the actual `/assets/services/cooling-1.svg` returned 404 on both Admin and API origins. The data owner must supply verified delivery URLs or an authoritative asset origin before demonstrating these galleries. |
+| Settings and requests | The twelve settings values, including blanks for nullable fields, matched the protected data. The CANCELLED filter returned the two retained inquiries. The UI displayed both historical SKUs, SYP amounts and exchange rates, with a variant snapshot on one. Neither inquiry was edited. |
+
+Desktop Arabic RTL and English LTR navigation worked. At a 375-pixel viewport, the inspected lists and bilingual product editor stayed within the document width. Keyboard Tab moved focus from Overview to Products. The browser showed loading and empty states and reported no warning/error console entries during the sampled navigation. Live conflict, forbidden-role and failure states require a suitable scenario; they remain covered by isolated checks where applicable.
+
+TypeScript, ESLint, 147/147 tests (zero skipped), production build and full npm audit passed. Audit reported zero findings across 464 dependencies. The installed root versions were `better-auth@1.7.16` and `postcss@8.5.23`. The build preserved the original `next-env.d.ts` SHA-256. No application or dependency change was needed for these checks.
+
+**Write acceptance checkpoint.** The owner approved the bounded production batch and agreed to monitor HTTP statuses. All approved records were present. Independent taxonomy-side edits remain staging-only. The baseline offer description was null, and the banner subtitle and service short description were populated.
+
+1. Family A (`17fdcef9-9f6d-478d-b540-651fc797e63a`), product PATCH from version `2026-12-26T01:30:05.443Z`: submitted once. Protected readback version `2026-12-28T14:46:36.693Z` confirmed hidden, Office tag attached and the first two variants exchanged. Only visibility, tags, variant ordering and server timestamps changed; variant IDs, prices, availability, gallery, representative and other product fields matched the baseline. The observed new state requires restoration. The exact HTTP status awaits the owner's Network or Backend log observation. The next attribute edit is an unsaved draft.
+
+**Decisions at this checkpoint.** Full client demo: NO (service galleries unavailable; fresh post-remediation sign-in and sign-out cycle pending). Operational MVP: NO (bounded writes, restoration and one retained READY upload pending). Commercial launch: NO (operational acceptance and usable service assets pending). For Linear, record the analytics and historical reads on LAP-58/55, the product and taxonomy reads on LAP-54 and the variant/attribute reads on LAP-96/97. Keep live write acceptance open on LAP-54/56/96/97/103 and track the service image origin on LAP-56. No Linear records were changed. The only modified repository file is this report. `git diff --check` passed.
+
 ## Dependency security remediation — 2026-12-28
 
 The Phase 6 audit below describes the accepted deployment at `1b8d0d7`. The local remediation targets the two affected direct packages.

@@ -12,34 +12,37 @@ npm install
 npm run dev
 ```
 
-Set the only required browser-safe environment variable:
+Open `http://localhost:3001/login`. The development launcher listens on
+`127.0.0.1:3001` and accepts the exact HTTP host `localhost:3001`. It enables
+Next.js rewrites for the Admin's API paths to the fixed production API. Both
+Better Auth and the central client use the localhost origin, including the
+release and OpenAPI reads. No local API, certificate or server secret is needed.
+
+For a production build, the direct API origin defaults to:
 
 ```text
 NEXT_PUBLIC_API_BASE_URL=https://api.pixelstoreonline.com
 ```
 
-For a local integrated setup, point it to the separately running local API,
-normally `http://localhost:3000`, while this application uses port `3001`.
-Do not put database credentials, Prisma URLs, `BETTER_AUTH_SECRET`, or
-`ADMIN_EMAILS` in this repository.
+The development rewrites are disabled for builds, production servers and Vercel.
 
 ## Authentication
 
 The API owns Better Auth, authorization, and its host-only HttpOnly cookie.
-This app creates a Better Auth browser client against `NEXT_PUBLIC_API_BASE_URL`
-and sends all API requests with `credentials: 'include'`. It performs client
+Better Auth and protected Admin reads use `credentials: 'include'`. The app performs client
 session checks only; protected API calls remain the authorization authority.
 No tokens or session state are stored in localStorage, and this app does not
 attempt server-side cookie inspection. A 401 from a protected API call returns
 the user to the login presentation. A 403 is shown as an API error instead of
 being treated as a missing session; the API remains the authorization authority.
 
-`http://localhost:3001` and `https://api.pixelstoreonline.com` are cross-site.
-A `SameSite=Lax` cookie cannot accompany cross-site fetch requests; a cross-site
-session requires an appropriately scoped `SameSite=None; Secure` cookie and a
-browser that permits it. Browser third-party cookie restrictions can still block
-it. The deployed Admin and API are sibling subdomains under the same site. Exact
-Admin origins must also be allowed by API CORS and Better Auth's trusted origins.
+In development the browser receives the API's original `Set-Cookie` on a
+localhost response. Use a browser that supports Secure cookies on localhost.
+The proxy forwards cookies in the Backend's `pixel-store-admin` namespace
+(including Secure-prefixed cookies) and the browser's real `Origin`; the API
+must trust `http://localhost:3001` for Better Auth and permit it for Admin
+operations. Auth and protected responses use `Cache-Control: private, no-store`.
+Production uses the API's host-only cookie directly from the deployed Admin.
 
 ## Live operations
 
