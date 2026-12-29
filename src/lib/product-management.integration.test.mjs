@@ -11,6 +11,8 @@ import TestRenderer, { act } from 'react-test-renderer';
 const srcRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === '@/lib/auth-client') return {url:'data:text/javascript,export const authClient = {getSession:()=>globalThis.routeAuth.getSession(),signOut:()=>globalThis.routeAuth.signOut()}',shortCircuit:true};
+    if (['next/link','next/navigation'].includes(specifier)) return nextResolve(new URL('./test-support/next-router.mjs', import.meta.url).href, context);
     const candidate = specifier.startsWith('@/') ? resolve(srcRoot, specifier.slice(2)) :
       specifier.startsWith('.') && context.parentURL?.startsWith('file:') ? resolve(dirname(fileURLToPath(context.parentURL)), specifier) : null;
     if (candidate && !existsSync(candidate)) {
@@ -26,12 +28,45 @@ registerHooks({
 });
 
 const { SUPPORTED_MVP_COMMIT } = await import('./backend-version.ts');
-const { default: ProductManagement } = await import('../components/admin/ProductManagement.tsx');
-const { default: RequestManagement } = await import('../components/admin/RequestManagement.tsx');
-const { default: AdminResourceManager } = await import('../components/admin/AdminResourceManager.tsx');
-const { default: AdminSettingsView } = await import('../components/admin/AdminSettingsView.tsx');
-const { default: DashboardOverview } = await import('../components/admin/DashboardOverview.tsx');
-const { default: MediaManagement } = await import('../components/admin/MediaManagement.tsx');
+const { Navigation } = await import('./test-support/next-router.mjs');
+const { DashboardContext } = await import('../providers/dashboard.tsx');
+const { default: ProductList } = await import('../features/products/ProductList.tsx');
+const { default: ProductEditor } = await import('../features/products/ProductEditor.tsx');
+const { default: RequestList } = await import('../features/requests/RequestList.tsx');
+const { default: RequestEditor } = await import('../features/requests/RequestEditor.tsx');
+const { default: ResourceList } = await import('../features/resources/ResourceList.tsx');
+const { default: ResourceEditor } = await import('../features/resources/ResourceEditor.tsx');
+const { default: Settings } = await import('../features/settings/Settings.tsx');
+const { default: Overview } = await import('../features/overview/DashboardOverview.tsx');
+const { default: MediaUpload } = await import('../features/media/MediaUpload.tsx');
+const { default: MediaList } = await import('../features/media/MediaList.tsx');
+const noop = () => {};
+// The harness supplies only navigation and the already-authenticated shell context.
+// Actual route screens perform all reads, validation, draft updates and saves.
+function routed(start, screen) {
+  return function TestRoutes(props) {
+    const [href, setHref] = React.useState(() => typeof start === 'string' ? start : start(props));
+    const url = new URL(href, 'http://localhost:3001');
+    const router = React.useMemo(() => ({ push: setHref, replace: setHref }), []);
+    const params = React.useMemo(() => new URLSearchParams(url.search), [url.search]);
+    window.location = url;
+    window.history = { replaceState: (_state, _title, value) => {
+      window.location = new URL(value, url); setHref(window.location.pathname + window.location.search);
+    } };
+    const ctx = { lang:props.lang, ownerId:props.ownerId ?? 'fixture', setDirty: props.onDirtyChange ?? props.onEditingChange ?? noop, setBusy: props.onSavingChange ?? noop };
+    return React.createElement(Navigation.Provider, {value:{router,params,path:url.pathname}},
+      React.createElement(DashboardContext.Provider, {value:ctx}, screen(url.pathname.split('/'),props)));
+  };
+}
+const element = React.createElement;
+const ProductManagement = routed('/products', parts => parts.length===2 ? element(ProductList) : element(ProductEditor,{id:parts[2]==='new'?undefined:parts[2]}));
+const RequestManagement = routed('/requests', parts => parts.length===2 ? element(RequestList) : element(RequestEditor,{id:parts[2]}));
+const AdminResourceManager = routed(({initialKind:k})=>['categories','brands','use-case-tags'].includes(k)?'/taxonomy/'+k:'/'+k,
+  (parts,{initialKind:kind})=> parts.at(-1)===kind ? element(ResourceList,{kind}) : element(ResourceEditor,{kind,id:parts.at(-1)==='new'?undefined:parts.at(-2)}));
+const AdminSettingsView = routed('/settings/edit', parts => element(Settings,{key:parts.join('/'),edit:parts[2]==='edit'}));
+const DashboardOverview = routed('/', () => element(Overview));
+const { UploadReceipt } = await import('../features/media/UploadReceipt.tsx');
+const MediaManagement = routed(props=>props.start ?? '/media/upload', parts => element(UploadReceipt,null,parts[2]==='upload'?element(MediaUpload):element(MediaList)));
 const { default: GalleryEditor } = await import('../components/admin/GalleryEditor.tsx');
 const { default: ProductTagPicker } = await import('../components/admin/ProductTagPicker.tsx');
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -44,7 +79,7 @@ const version = () => response({ source: 'VERCEL_GIT_COMMIT_SHA', commit: SUPPOR
 const list = (items = [product], page = 1) => response({ data: { items, references, pagination: { page, limit: 20, total: 60, totalPages: 3 } } });
 const wait = (ms = 230) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 function deferred() { let resolvePromise; const promise = new Promise((resolveDeferred) => { resolvePromise = resolveDeferred; }); return { promise, resolve: resolvePromise }; }
-function button(root, text) { return root.findAllByType('button').find((node) => node.children.join('') === text); }
+function button(root, text) { return root.findAll(node => node.type === 'button' || node.type === 'a').find((node) => node.children.join('') === text); }
 async function mount(onSavingChange = () => {}) {
   let renderer;
   await act(async () => { renderer = TestRenderer.create(React.createElement(ProductManagement, { lang: 'en', onSavingChange })); });
@@ -78,6 +113,57 @@ test('saving disables the form, ignores editing attempts and prevents duplicate 
   assert.equal(renderer.root.findAllByType('form').length, 0);
   assert.deepEqual(savingStates, [true, false]);
   await act(async () => { renderer.unmount(); });
+});
+
+test('a mismatched product save receipt retains the editor and prevents a second mutation', async context => {
+  let writes = 0;
+  context.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (String(url).endsWith('/api/version')) return version();
+    if (init.method !== 'PATCH') return list();
+    writes++;
+    return response({data:{item:{...product, id:'550e8400-e29b-41d4-a716-446655440011'}}});
+  });
+  const renderer = await mount();
+  try {
+    await edit(renderer);
+    const submit = () => renderer.root.findByType('form').props.onSubmit({preventDefault(){}});
+    await act(submit);
+    assert.equal(button(renderer.root,'Save changes').props.disabled,true);
+    assert.ok(renderer.root.findAllByType('input').some(node=>node.props.value==='مسودة'));
+    assert.ok(renderer.root.findByProps({role:'alert'}).findAll(node=>node.children.some(child=>typeof child==='string' && child.includes('confirm the save'))).length);
+    await act(submit);
+    assert.equal(writes,1);
+  } finally { await act(async()=>renderer.unmount()); }
+});
+
+test('a dirty editor can cancel history traversal and a busy editor blocks it until unmounted', async () => {
+  const {useDraftNavigation} = await import('../hooks/use-draft-navigation.ts');
+  const previous = {document:globalThis.document,navigation:window.navigation,confirm:window.confirm};
+  globalThis.document = new EventTarget();
+  window.navigation = new EventTarget();
+  let approve = false;
+  window.confirm = () => approve;
+  function Draft({busy}) {useDraftNavigation(true,busy,false);return null;}
+  function navigate() {
+    const event = Object.assign(new Event('navigate',{cancelable:true}),{navigationType:'traverse'});
+    return window.navigation.dispatchEvent(event);
+  }
+  let renderer;
+  try {
+    await act(async()=>{renderer=TestRenderer.create(element(Draft,{busy:false}));});
+    assert.equal(navigate(),false);
+    approve=true;
+    assert.equal(navigate(),true);
+    await act(async()=>renderer.update(element(Draft,{busy:true})));
+    assert.equal(navigate(),false);
+    await act(async()=>renderer.unmount());
+    assert.equal(navigate(),true);
+  } finally {
+    if(renderer) await act(async()=>renderer.unmount());
+    globalThis.document = previous.document;
+    if(previous.navigation) window.navigation=previous.navigation; else delete window.navigation;
+    window.confirm = previous.confirm;
+  }
 });
 
 test('validation, network and conflict failures keep the draft and unlock the editor', async (context) => {
@@ -117,8 +203,7 @@ test('save refresh uses current filters, sorting and page and ignores older resp
     if (query.get('q') === 'pixel' && query.get('sort') === 'updatedAt') return old.promise;
     return list([product], Number(query.get('page')));
   });
-  const renderer = await mount(); await edit(renderer);
-  await act(async () => { renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
+  const renderer = await mount();
   const search = renderer.root.findAllByType('input').find((node) => node.props.placeholder === 'Name or SKU');
   await act(async () => { search.props.onChange({ target: { value: 'pixel' } }); });
   await act(async () => { await wait(); });
@@ -128,6 +213,9 @@ test('save refresh uses current filters, sorting and page and ignores older resp
   const next = renderer.root.findAllByType('button').find((node) => node.props['aria-label'] === 'Next page');
   await act(async () => { next.props.onClick(); });
   await act(async () => { await wait(); });
+  await edit(renderer);
+  assert.equal(renderer.root.findAllByProps({placeholder:'Name or SKU'}).length,0);
+  await act(async () => { renderer.root.findByType('form').props.onSubmit({preventDefault(){}}); });
   await act(async () => { saving.resolve(response({ data: { item: product } })); await wait(10); });
   await act(async () => { await wait(); });
   assert.deepEqual({ q: calls.at(-1).q, sort: calls.at(-1).sort, order: calls.at(-1).order, page: calls.at(-1).page }, { q: 'pixel', sort: 'name', order: 'desc', page: '2' });
@@ -168,7 +256,7 @@ test('product fields, contextual actions and form errors expose accessible relat
 });
 
 test('request controls identify their card and associate a save error with the draft', async (context) => {
-  const item = { id: 'request-1', customerName: 'Ada', customerPhone: '000', note: null, adminNotes: null,
+  const item = { id: product.id, customerName: 'Ada', customerPhone: '000', note: null, adminNotes: null,
     productId: product.id, productName: { ar: 'منتج', en: 'Product' }, productSku: 'SKU1', variant: null,
     usdPriceCentsSnapshot: 100, usdRateSnapshot: 100, sypPriceSnapshot: '100', status: 'NEW', createdAt: product.updatedAt, updatedAt: product.updatedAt };
   let compatible = false; let writes = 0;
@@ -180,7 +268,8 @@ test('request controls identify their card and associate a save error with the d
   let renderer;
   await act(async () => { renderer = TestRenderer.create(React.createElement(RequestManagement, { lang: 'en', onDirtyChange() {} })); });
   await act(async () => { await wait(); });
-  const card = renderer.root.findByType('article');
+  await act(async () => button(renderer.root, 'Edit request').props.onClick());
+    const card = renderer.root.findByType('article');
   const notes = card.findByType('textarea');
   assert.equal(notes.props['aria-label'], 'Internal notes — Product (Ada)');
   assert.equal(card.findByType('select').props['aria-label'], 'Status — Product (Ada)');
@@ -342,15 +431,18 @@ test('request list retries malformed data and an incomplete PATCH receipt keeps 
     await act(async () => { await wait(); });
     assert.equal(renderer.root.findAllByType('article').length, 0);
     await act(async () => button(renderer.root, 'Retry').props.onClick());
+    await act(async () => button(renderer.root, 'Edit request').props.onClick());
     const card = renderer.root.findByType('article');
     await act(async () => card.findByType('textarea').props.onChange({ target: { value: 'Draft note' } }));
     await act(async () => button(card, 'Save changes').props.onClick());
     assert.deepEqual(writes, [{ id: item.id, expectedUpdatedAt: item.updatedAt, adminNotes: 'Draft note' }]);
-    assert.equal(reads, 2);
+    assert.equal(reads, 3);
     assert.equal(button(card, 'Save changes').props.disabled, true);
     assert.equal(card.findByType('textarea').props.value, 'Draft note');
     await act(async () => button(card, 'Discard draft and refresh list').props.onClick());
-    assert.equal(reads, 3);
+    await act(async () => {await wait();});
+    assert.equal(reads, 4);
+    await act(async () => button(renderer.root, 'Edit request').props.onClick());
     assert.equal(renderer.root.findByType('textarea').props.value, '');
   } finally { await act(async () => renderer.unmount()); }
 });
@@ -392,13 +484,14 @@ test('settings immediately adopt server-normalized values and the new version af
       writes.push(JSON.parse(init.body));
       return response({ data: { item: { ...item, storeNameEn: 'Server name', updatedAt: newVersion } } });
     }
-    return response({ data: { item } });
+    return response({ data: { item: writes.length ? {...item,storeNameEn:'Server name',updatedAt:newVersion} : item } });
   });
   let renderer;
   await act(async () => { renderer = TestRenderer.create(React.createElement(AdminSettingsView, { lang: 'en', onDirtyChange() {} })); });
   try {
     await act(async () => { await wait(25); });
     for (const [oldName, newName] of [['Store', 'Draft name'], ['Server name', 'Another draft']]) {
+      if(oldName === 'Server name'){await act(async()=>{await wait();});await act(async()=>button(renderer.root,'Edit settings').props.onClick());await act(async()=>{await wait();});}
       const input = renderer.root.findAllByType('input').find((node) => node.props.value === oldName);
       await act(async () => input.props.onChange({ target: { value: newName } }));
       await act(async () => { await renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
@@ -407,6 +500,57 @@ test('settings immediately adopt server-normalized values and the new version af
       { id: item.id, expectedUpdatedAt: item.updatedAt, storeNameEn: 'Draft name' },
       { id: item.id, expectedUpdatedAt: newVersion, storeNameEn: 'Another draft' },
     ]);
+  } finally { await act(async () => renderer.unmount()); }
+});
+
+test('settings validation blocks writes and a nullable edit persists across a fresh settings read', async (context) => {
+  let stored = { id: product.id, createdAt: product.updatedAt, updatedAt: product.updatedAt, storeNameAr: 'متجر', storeNameEn: 'Store',
+    storeDescriptionAr: null, storeDescriptionEn: null, usdToSypRate: 100, phone: '555-0100', whatsapp: null, email: null,
+    addressAr: null, addressEn: null, facebook: null, instagram: null };
+  const writes = [];
+  let reads = 0;
+  context.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (String(url).endsWith('/api/version')) return version();
+    assert.equal(new URL(url).pathname, '/api/admin/settings');
+    assert.equal(init.credentials, 'include');
+    if (init.method === 'PATCH') {
+      const patch = JSON.parse(init.body);
+      writes.push(patch);
+      stored = { ...stored, phone: patch.phone, usdToSypRate: patch.usdToSypRate, updatedAt: '2026-12-28T00:00:00Z' };
+    } else {
+      assert.equal(init.method ?? 'GET', 'GET');
+      reads++;
+    }
+    return response({ data: { item: stored } });
+  });
+  let renderer;
+  async function open() {
+    await act(async () => { renderer = TestRenderer.create(React.createElement(AdminSettingsView, { lang: 'en', onDirtyChange() {} })); });
+    await act(async () => { await wait(); });
+  }
+  const input = (label) => renderer.root.findAllByType('label').find((node) => node.children.includes(label)).findByType('input');
+  const change = (label, value) => act(async () => input(label).props.onChange({ target: { value } }));
+  const save = () => act(async () => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+  await open();
+  try {
+    await change('Phone', '');
+    await change('USD to SYP rate', '0');
+    await save();
+    assert.equal(writes.length, 0);
+    const alert = renderer.root.findByProps({ role: 'alert' });
+    assert.match(alert.children[0], /USD to SYP rate/);
+    assert.equal(input('USD to SYP rate').props['aria-describedby'], alert.props.id);
+    assert.equal(input('Phone').props.value, '');
+    await change('USD to SYP rate', '125');
+    await save();
+    assert.deepEqual(writes, [{ id: product.id, expectedUpdatedAt: product.updatedAt, phone: null, usdToSypRate: 125 }]);
+    await act(async () => renderer.unmount());
+    await open();
+    assert.equal(reads, 2);
+    assert.equal(input('Phone').props.value, '');
+    assert.equal(input('USD to SYP rate').props.value, '125');
+    assert.equal(input('Store name (English)').props.value, 'Store');
+    assert.equal(button(renderer.root, 'Save changes').props.disabled, true);
   } finally { await act(async () => renderer.unmount()); }
 });
 
@@ -526,12 +670,20 @@ test('tag editor retains off-page categories, removes explicitly and refreshes a
   const base = { createdAt: product.updatedAt, updatedAt: product.updatedAt, isActive: true, sortOrder: 1, nameAr: 'الأجهزة', nameEn: 'Devices', slug: 'devices' };
   const originalId = '550e8400-e29b-41d4-a716-446655440011';
   const addedId = '550e8400-e29b-41d4-a716-446655440012';
-  const tag = { ...base, id: product.id, categoryIds: [originalId], _count: { products: 2, categories: 1 } };
+  const retainedId = '550e8400-e29b-41d4-a716-446655440013';
+  let tag = { ...base, id: product.id, categoryIds: [originalId, retainedId], _count: { products: 2, categories: 2 } };
   const writes = []; const reads = [];
   context.mock.method(globalThis, 'fetch', async (url, init) => {
     if (String(url).endsWith('/api/version')) return version();
-    if (init?.method === 'PATCH') { writes.push(JSON.parse(init.body)); return response({ data: { item: tag } }); }
     const { pathname, searchParams } = new URL(url);
+    if (init?.method === 'PATCH') {
+      assert.equal(pathname, '/api/admin/taxonomy/use-case-tags');
+      const patch = JSON.parse(init.body);
+      writes.push(patch);
+      tag = { ...tag, categoryIds: patch.categoryIds, updatedAt: '2026-12-28T00:00:00Z',
+        _count: { ...tag._count, categories: patch.categoryIds.length } };
+      return response({ data: { item: tag } });
+    }
     reads.push(pathname);
     const page = Number(searchParams.get('page'));
     const pagination = { page, total: 1, totalPages: 1, limit: 20 };
@@ -554,8 +706,13 @@ test('tag editor retains off-page categories, removes explicitly and refreshes a
   const remove = renderer.root.findByProps({ 'aria-label': 'Remove ' + originalId });
   await act(async () => { remove.props.onClick(); });
   await act(async () => { renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); await wait(20); });
-  assert.deepEqual(writes, [{ id: product.id, expectedUpdatedAt: product.updatedAt, categoryIds: [addedId] }]);
+  assert.deepEqual(writes, [{ id: product.id, expectedUpdatedAt: product.updatedAt, categoryIds: [retainedId, addedId] }]);
+  await act(async () => {await wait();});
   assert.equal(reads.at(-1), '/api/admin/taxonomy/use-case-tags');
+  assert.equal(reads.filter((path) => path.endsWith('/use-case-tags')).length, 3);
+  await act(async () => button(renderer.root, 'Edit').props.onClick());
+  for (const id of [retainedId, addedId]) assert.ok(renderer.root.findByProps({ 'aria-label': 'Remove ' + id }));
+  assert.equal(renderer.root.findAllByProps({ 'aria-label': 'Remove ' + originalId }).length, 0);
   await act(async () => renderer.unmount());
 });
 
@@ -573,7 +730,7 @@ test('category editor excludes self and direct children, and preserves the draft
   let renderer;
   await act(async () => { renderer = TestRenderer.create(React.createElement(AdminResourceManager, { lang: 'en', initialKind: 'categories', onEditingChange() {} })); });
   await act(async () => { await wait(); });
-  await act(async () => { renderer.root.findByProps({ 'aria-label': 'Edit Devices (' + parent.id + ')' }).props.onClick(); });
+  await act(async () => { renderer.root.findAllByType('a').find(n=>n.props['aria-label'] === 'Edit Devices (' + parent.id + ')').props.onClick(); });
   await act(async () => { button(renderer.root, 'Choose category').props.onClick(); });
   await act(async () => { await wait(); });
   const panel = renderer.root.findByProps({ id: button(renderer.root, 'Close category list').props['aria-controls'] });
@@ -616,11 +773,12 @@ test('uncertain upload retains its key across reselection and navigation and doe
       if (!success) throw new Error('Disconnected');
       return response({ data: { item: { id: product.id, publicId: 'managed/test', mimeType: 'image/jpeg', url: 'https://example.com/test.jpg', sizeBytes: 4 } } });
     }
-    return response({ data: { items: [], pagination: { page: 1, limit: 20, total: 0, totalPages: 0 } } });
+    const items = success && keys.length===2 ? [{id:product.id,publicId:'managed/test',status:'READY',url:'https://example.com/test.jpg',mimeType:'image/jpeg',sizeBytes:4,createdAt:product.updatedAt,updatedAt:product.updatedAt}] : [];
+    return response({ data: { items, pagination: { page: Number(new URL(url).searchParams.get('page')), limit: 20, total: 32, totalPages: 2 } } });
   });
   let renderer;
   async function open() {
-    await act(async () => { renderer = TestRenderer.create(React.createElement(MediaManagement, { lang: 'en', ownerId: 'retry-owner', onEditingChange() {} })); });
+    await act(async () => { renderer = TestRenderer.create(React.createElement(MediaManagement, { start:'/media/upload?from=%2Fmedia%3Fpage%3D2',lang: 'en', ownerId: 'retry-owner', onEditingChange() {} })); });
     await act(async () => { await renderer.root.findByType('input').props.onChange({ target: { files: [file()] } }); });
   }
   async function submit() {
@@ -635,7 +793,11 @@ test('uncertain upload retains its key across reselection and navigation and doe
   success = true;
   await open(); await submit();
   assert.deepEqual(keys, [keys[0], keys[0]]);
-  assert.ok(renderer.root.findAllByProps({ role: 'status' }).some((node) => node.children.includes('Image saved')));
+  assert.equal(window.location.pathname,'/media');
+  assert.equal(window.location.search,'?page=2');
+  await act(async()=>{await wait();});
+  const receipt = renderer.root.findAllByProps({ role: 'status' }).find(node=>node.findAllByType('strong').some(label=>label.children.includes('Image saved')));
+  assert.ok(receipt.findAllByType('p').some(node=>node.children.includes(product.id)));
   await act(async () => renderer.unmount());
 });
 
@@ -717,6 +879,73 @@ test('service gallery hydrates sortOrder before editing alt text and retains ima
   await act(async () => renderer.unmount());
 });
 
+test('service gallery attaches READY media, reopens with the owned image ID and detaches by omission', async (context) => {
+  const original = { id: '550e8400-e29b-41d4-a716-446655440014', sortOrder: 0, altAr: null, altEn: 'Original cover', url: 'https://example.com/cover.png' };
+  const media = { id: '550e8400-e29b-41d4-a716-446655440015', publicId: 'managed/fixture', status: 'READY',
+    url: 'https://example.com/ready.png', mimeType: 'image/png', sizeBytes: 12, createdAt: product.updatedAt, updatedAt: product.updatedAt };
+  const ownedId = '550e8400-e29b-41d4-a716-446655440016';
+  const versions = ['2026-12-28T01:00:00Z', '2026-12-28T02:00:00Z'];
+  let stored = { id: product.id, slug: 'repair', nameAr: 'صيانة', nameEn: 'Repair', descriptionAr: 'صيانة', descriptionEn: 'Repair',
+    shortDescriptionAr: null, shortDescriptionEn: null, highlights: [], workflowSteps: [], images: [original], sortOrder: 0,
+    createdAt: product.updatedAt, updatedAt: product.updatedAt, isActive: false, isFeatured: false };
+  const pagination = { page: 1, limit: 20, total: 1, totalPages: 1 };
+  const writes = [];
+  let serviceReads = 0;
+  context.mock.method(globalThis, 'fetch', async (url, init) => {
+    const path = new URL(url).pathname;
+    if (path === '/api/version') return version();
+    assert.equal(init.credentials, 'include');
+    if (path === '/api/admin/media') {
+      assert.equal(init.method ?? 'GET', 'GET');
+      return response({ data: { items: [media], pagination } });
+    }
+    assert.equal(path, '/api/admin/services');
+    if (init.method === 'PATCH') {
+      const patch = JSON.parse(init.body);
+      writes.push(patch);
+      assert.equal(patch.expectedUpdatedAt, stored.updatedAt);
+      const images = patch.galleryConfiguration.items.map((entry, sortOrder) => {
+        const source = entry.mediaId === media.id ? { id: ownedId, url: media.url } : stored.images.find((image) => image.id === entry.id);
+        assert.ok(source);
+        return { ...source, sortOrder, altAr: entry.altAr, altEn: entry.altEn };
+      });
+      stored = { ...stored, images, updatedAt: versions[writes.length - 1] };
+      return response({ data: { item: stored } });
+    }
+    assert.equal(init.method ?? 'GET', 'GET');
+    serviceReads++;
+    return response({ data: { items: [stored], pagination } });
+  });
+  let renderer;
+  await act(async () => { renderer = TestRenderer.create(React.createElement(AdminResourceManager, { lang: 'en', initialKind: 'services', onEditingChange() {} })); });
+  try {
+    await act(async () => { await wait(); });
+    const edit = async () => { await act(async () => {await wait();}); await act(async () => button(renderer.root, 'Edit').props.onClick()); };
+    const click = (label) => act(async () => renderer.root.findByProps({ 'aria-label': label }).props.onClick());
+    const save = () => act(async () => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+    await edit();
+    await act(async () => button(renderer.root, 'Choose managed media').props.onClick());
+    await click('Add (' + media.id + ')');
+    await click('Move up 2');
+    await save();
+    assert.deepEqual(writes[0], { id: product.id, expectedUpdatedAt: product.updatedAt, galleryConfiguration: { items: [
+      { mediaId: media.id, altAr: null, altEn: null }, { id: original.id, altAr: null, altEn: 'Original cover' },
+    ] } });
+    await edit();
+    assert.equal(renderer.root.findByProps({ 'aria-label': 'English alt text 2' }).props.value, 'Original cover');
+    await click('Remove 2');
+    await save();
+    assert.deepEqual(writes[1], { id: product.id, expectedUpdatedAt: versions[0], galleryConfiguration: { items: [
+      { id: ownedId, altAr: null, altEn: null },
+    ] } });
+    assert.equal(writes.length, 2);
+    await edit();
+    assert.equal(serviceReads, 6);
+    assert.equal(renderer.root.findAllByProps({ 'aria-label': 'Remove 2' }).length, 0);
+    assert.ok(renderer.root.findByType('form').findAllByType('p').some((node) => node.children.includes(ownedId)));
+  } finally { await act(async () => renderer.unmount()); }
+});
+
 test('offer save keeps a rejected draft and refreshes server state and snapshot time after a single PATCH', async (context) => {
   const item = { id: product.id, productId: product.id, titleAr: 'عرض', titleEn: 'Offer', descriptionAr: null, descriptionEn: null,
     priceUsdCents: 1201, startsAt: '2030-01-01T12:00:00+03:00', endsAt: '2030-01-02T12:00:00+03:00',
@@ -732,7 +961,7 @@ test('offer save keeps a rejected draft and refreshes server state and snapshot 
       return saving.promise;
     }
     reads++;
-    return response({ data: { items: [reads === 1 ? item : { ...item, state: 'ACTIVE', titleEn: 'Server title' }],
+    return response({ data: { items: [reads <= 2 ? item : { ...item, state: 'ACTIVE', titleEn: 'Server title' }],
       pagination: { page: 1, limit: 20, total: 1, totalPages: 1 }, asOf: reads === 1 ? product.updatedAt : item.startsAt } });
   });
   let renderer;
@@ -753,8 +982,9 @@ test('offer save keeps a rejected draft and refreshes server state and snapshot 
     assert.equal(writes.length, 2);
     assert.deepEqual(writes[1], { id: item.id, expectedUpdatedAt: item.updatedAt, titleEn: 'Draft title' });
     await act(async () => { saving.resolve(response({ data: { item } })); });
-    assert.equal(reads, 2);
-    assert.equal(renderer.root.findByProps({ 'aria-label': 'Edit Server title (' + item.id + ')' }).type, 'button');
+    await act(async () => {await wait();});
+    assert.equal(reads, 3);
+    assert.equal(renderer.root.findAllByType('a').find(node=>node.props['aria-label'] === 'Edit Server title (' + item.id + ')').type, 'a');
     assert.equal(renderer.root.findAllByType('time')[0].props.dateTime, item.startsAt);
     assert.ok(renderer.root.findAllByType('p').some((node) => node.children.includes('Active')));
   } finally { await act(async () => renderer.unmount()); }
@@ -795,7 +1025,7 @@ test('service filter changes take precedence over a pending post-save refresh', 
     if (String(url).endsWith('/api/version')) return version();
     if (init.method === 'PATCH') return response({ data: { item: { ...item, isActive: false } } });
     const query = new URL(String(url)).searchParams; queries.push(query.get('active'));
-    if (queries.length === 2) return old.promise;
+    if (queries.length === 3) return old.promise;
     return list([query.has('active') ? { ...item, nameEn: 'Archived service', isActive: false } : item]);
   });
   let renderer;
@@ -806,10 +1036,117 @@ test('service filter changes take precedence over a pending post-save refresh', 
     const active = renderer.root.findAllByType('label').find((node) => node.children.includes('Active')).findByType('input');
     await act(async () => active.props.onChange({ target: { checked: false } }));
     await act(async () => { void renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
+    await act(async () => { await wait(); });
     await act(async () => renderer.root.findByType('select').props.onChange({ target: { value: 'false' } }));
     await act(async () => { await wait(); });
     await act(async () => { old.resolve(list([item])); });
-    assert.deepEqual(queries, [null, null, 'false']);
-    assert.equal(renderer.root.findByProps({ 'aria-label': 'Edit Archived service (' + item.id + ')' }).props.disabled, false);
+    assert.deepEqual(queries, [null, null, null, 'false']);
+    assert.equal(renderer.root.findByProps({ 'aria-label': 'Edit Archived service (' + item.id + ')' }).props.href.includes('/edit'), true);
   } finally { await act(async () => renderer.unmount()); }
+});
+
+test('each filesystem route renders its own screen with the canonical ID or creation mode', async () => {
+  const entries = [['', Overview, {}], ['requests',RequestList,{}], ['requests/[id]/edit',RequestEditor,{id:product.id}],
+    ['media',MediaList,{}], ['media/upload',MediaUpload,{}], ['settings',Settings,{}], ['settings/edit',Settings,{edit:true}]];
+  for (const kind of ['products','categories','brands','use-case-tags','offers','banners','services']) {
+    const base = ['categories','brands','use-case-tags'].includes(kind) ? 'taxonomy/'+kind : kind;
+    const props = kind==='products' ? {} : {kind};
+    entries.push([base,kind==='products'?ProductList:ResourceList,props], [base+'/new',kind==='products'?ProductEditor:ResourceEditor,props],
+      [base+'/[id]/edit',kind==='products'?ProductEditor:ResourceEditor,{...props,id:product.id}]);
+  }
+  for(const [path,component,props] of entries){
+    const {default: Page}=await import('../app/(dashboard)/'+(path?path+'/':'')+'page.tsx');
+    const result=await Page({params:Promise.resolve({id:product.id})});
+    assert.equal(result.type,component,path);
+    assert.deepEqual(result.props,props,path);
+  }
+  const {default:Taxonomy}=await import('../app/(dashboard)/taxonomy/page.tsx');
+  assert.throws(()=>Taxonomy(),/REDIRECT:\/taxonomy\/categories/);
+  const {default: DashboardLayout} = await import('../app/(dashboard)/layout.tsx');
+  const {default: Shell}=await import('../components/DashboardShell.tsx');
+  assert.equal(DashboardLayout({children:'screen'}).type,Shell);
+});
+
+test('direct product edit scans past page one, loads references once and cancels to its list context', async context => {
+  const reads=[];
+  context.mock.method(globalThis,'fetch', async(url,init)=>{
+    const {pathname,searchParams}=new URL(url);
+    assert.equal(pathname,'/api/admin/products');
+    assert.equal(init.credentials,'include');
+    assert.equal(init.cache,'no-store');
+    reads.push(Object.fromEntries(searchParams));
+    const page=Number(searchParams.get('page'));
+    return response({data:{items:page===1?[]:[product],references:page===1?references:undefined,pagination:{page,total:51,limit:50,totalPages:2}}});
+  });
+  const Fixture=routed('/products/'+product.id+'/edit?from='+encodeURIComponent('/products?page=2&sort=sku'),parts=>
+    parts.length===2?element(ProductList):element(ProductEditor,{id:parts[2]}));
+  let renderer;
+  await act(async()=>{renderer=TestRenderer.create(element(Fixture,{lang:'en'}));});
+  try {
+    assert.equal(renderer.root.findAllByType('table').length,0);
+    assert.equal(renderer.root.findAllByType('form').length,1);
+    assert.deepEqual(reads.map(q=>[q.page,q.limit,q.includeReferences]),[['1','50','true'],['2','50',undefined]]);
+    await act(async()=>button(renderer.root,'Cancel').props.onClick());
+    assert.equal(window.location.pathname+window.location.search,'/products?page=2&sort=sku');
+    assert.equal(renderer.root.findAllByType('form').length,0);
+    await act(async()=>{await wait();});
+    assert.equal(reads.at(-1).sort,'sku');
+  } finally {await act(async()=>renderer.unmount());}
+});
+
+test('invalid and missing records never mount mutation controls; denied reads remain distinct', async context => {
+  let reads=0,denied=false,malformed=false;
+  context.mock.method(globalThis,'fetch',async(url)=>{
+    reads++;
+    return denied ? response({error:{code:'ADMIN_FORBIDDEN'}},403) : list([],malformed ? 1 : Number(new URL(url).searchParams.get('page')));
+  });
+  for (const [id,message] of [['invalid','Record not found.'],[product.id,'Record not found.'],[product.id,'Could not load record.'],[product.id,'Access denied.']]){
+    denied=message==='Access denied.';
+    malformed=message==='Could not load record.';
+    const Fixture=routed('/products/'+id+'/edit',()=>element(ProductEditor,{id}));
+    let renderer;
+    await act(async()=>{renderer=TestRenderer.create(element(Fixture,{lang:'en'}));});
+    assert.ok(renderer.root.findByProps({role:'alert'}).children.includes(message));
+    assert.equal(renderer.root.findAllByType('form').length,0);
+    if(id==='invalid')assert.equal(reads,0);
+    await act(async()=>renderer.unmount());
+  }
+});
+
+test('protected layout gates deep links, retains one session across navigation, and clears children on expiration or logout',async()=>{
+  const {default:Shell}=await import('../components/DashboardShell.tsx');
+  const start='/products/'+product.id+'/edit?from=%2Fproducts';
+  const changes=[];
+  const router={replace:(url)=>changes.push(url)};
+  const session=deferred();
+  let checks=0,signouts=0;
+  globalThis.routeAuth={getSession:()=>{checks++;return session.promise;},signOut:async()=>{signouts++;return {error:null};}};
+  const previousDoc=globalThis.document,previousStorage=globalThis.localStorage,previousLocation=globalThis.location;
+  globalThis.document=Object.assign(new EventTarget(),{documentElement:{}});
+  globalThis.localStorage={getItem:()=>null}; globalThis.location=new URL(start,'http://localhost:3001');
+  window.location={replace:url=>changes.push(url)};
+  const view=path=>element(Navigation.Provider,{value:{router,path,params:new URLSearchParams()}},element(Shell,null,element('p',{id:'private'},'record')));
+  let renderer;
+  try {
+    await act(async()=>{renderer=TestRenderer.create(view('/products/new'));});
+    assert.equal(renderer.root.findAllByProps({id:'private'}).length,0);
+    await act(async()=>session.resolve({data:{user:{id:product.id}}}));
+    assert.equal(renderer.root.findAllByProps({id:'private'}).length,1);
+    await act(async()=>renderer.update(view('/services/'+product.id+'/edit')));
+    assert.equal(renderer.root.findAllByType('a').find(a=>a.props['aria-current']==='page').props.href,'/services');
+    assert.equal(checks,1);
+    await act(async()=>window.dispatchEvent(new Event('pixel-store-admin-session-invalid')));
+    assert.equal(renderer.root.findAllByProps({id:'private'}).length,0);
+    assert.equal(changes.at(-1),'/login?next='+encodeURIComponent(start));
+    await act(async()=>renderer.unmount());
+    await act(async()=>{renderer=TestRenderer.create(view('/'));});
+    await act(async()=>renderer.root.findAllByType('button').find(node=>node.children.includes('تسجيل الخروج')).props.onClick());
+    assert.equal(signouts,1);
+    assert.equal(changes.at(-1),'/login');
+    assert.equal(renderer.root.findAllByProps({id:'private'}).length,0);
+  } finally {
+    if(renderer)await act(async()=>renderer.unmount());
+    globalThis.document=previousDoc;globalThis.localStorage=previousStorage;globalThis.location=previousLocation;
+    delete globalThis.routeAuth;
+  }
 });

@@ -64,6 +64,43 @@ test('settings validation preserves nullable data and produces minimal versioned
   assert.throws(() => normalizeAdminSettings({ item: { ...settings, phone: undefined } }));
 });
 
+test('taxonomy archive rechecks the release on every attempt and preserves reference conflicts', async (context) => {
+  const reviewed = '9fd944caf246eb821b17c4eaea9adc3ad96c18fa';
+  let commit = reviewed;
+  let referenced = false;
+  const calls: string[] = [];
+  context.mock.method(globalThis, 'fetch', async (url: string | URL | Request, init?: RequestInit) => {
+    const path = new URL(String(url)).pathname;
+    calls.push(`${init?.method ?? 'GET'} ${path}`);
+    if (path === '/api/version') return Response.json({ source: 'VERCEL_GIT_COMMIT_SHA', commit });
+    assert.equal(path, '/api/admin/taxonomy/categories');
+    assert.equal(init?.method, 'PATCH');
+    assert.equal(init.credentials, 'include');
+    assert.deepEqual(JSON.parse(String(init.body)), { id, expectedUpdatedAt: date, isActive: false });
+    return referenced
+      ? Response.json({ requestId: id2, error: { code: 'TAXONOMY_REFERENCED', message: 'Referenced' } }, { status: 409 })
+      : Response.json({ requestId: id2, data: { item: {
+        ...category, descriptionAr: null, descriptionEn: null, imageUrl: null, imagePublicId: null,
+        isActive: false, updatedAt: '2026-12-29T12:00:00Z',
+      } } });
+  });
+  const draft = { ...resourceDraft('categories', category), isActive: false };
+  const archive = () => saveResource('categories', draft, category);
+  await archive();
+  for (commit of [reviewed.slice(0, 7), reviewed.slice(0, -1) + 'b']) {
+    await assert.rejects(archive, /version is not verified/);
+  }
+  commit = reviewed;
+  referenced = true;
+  await assert.rejects(archive, (e: unknown) => e instanceof ApiError &&
+    e.status === 409 && e.code === 'TAXONOMY_REFERENCED' && e.requestId === id2);
+  assert.deepEqual(calls, [
+    'GET /api/version', 'PATCH /api/admin/taxonomy/categories',
+    'GET /api/version', 'GET /api/version',
+    'GET /api/version', 'PATCH /api/admin/taxonomy/categories',
+  ]);
+});
+
 test('settings rate uses the deployed integer range and nullable address and social fields clear independently', () => {
   const item = { ...settings, addressAr: 'عنوان', instagram: 'https://example.com/store' };
   const draft = settingsDraft(item);
@@ -155,6 +192,8 @@ test('taxonomy creation submits the displayed visibility for every kind', () => 
 });
 
 test('taxonomy associations detach explicitly, preserve unchanged sets and reject invalid hierarchy', () => {
+  const rootDraft = resourceDraft('categories', category);
+  assert.deepEqual(resourcePayload('categories', { ...rootDraft, parentId: id2 }, category), { id, expectedUpdatedAt: date, parentId: id2 });
   const child = { ...category, parentId: id2 };
   const draft = resourceDraft('categories', child);
   assert.deepEqual(resourcePayload('categories', { ...draft, parentId: '' }, child), { id, expectedUpdatedAt: date, parentId: null });

@@ -1,5 +1,122 @@
 # Admin MVP integration status
 
+<a id="lap-109"></a>
+
+## LAP-109 — توافق إصدار Backend، 2026-12-29
+
+**قرار التوافق.** اعتمدت نسخة Admin المحلية على `main` إصدار Backend الكامل `9fd944caf246eb821b17c4eaea9adc3ad96c18fa` للعمليات القائمة. يحلّ هذا التحقق محل ملاحظة حجب الإصدار في سجل ترحيل App Router أدناه. وقت الفحص، أعاد نطاق Admin العام HTTP 200 لصفحة الدخول وبقي يقدّم البناء `bzqWyCc1YyCAsXGPvl-CO` الذي طابقه المالك سابقاً مع `2a1165b`. لم تُنشر التعديلات المحلية.
+
+**أدلة المراجعة.**
+
+- أبلغت قراءة حديثة من نطاق API عن SHA الكامل أعلاه بمصدر `VERCEL_GIT_COMMIT_SHA`. أعادت Swagger وOpenAPI وPostman استجابات 200. يستخدم Swagger الملف المنشور نفسه مع تعطيل إرسال الطلبات من واجهة التوثيق. [Version](https://api.pixelstoreonline.com/api/version) · [Swagger](https://api.pixelstoreonline.com/docs)
+- الإصدار يتقدم على `f42833ec64588a6a5d147d881fd910feaaf71123` بثلاثة commits تخص ترحيل صور الخدمات والتحقق من تسليمها وتوثيق النتيجة. تطابق Git tree لـ `src` (`df21823182a7e7f0ed8f6df05934d97e52d6db9e`) ولـ `prisma` (`72a6b98ad7dfd4129e64096f146c49848d13d860`)، وكذلك ملف قفل الحزم. يشمل التطابق مسارات API ومنطق التفويض والتحقق وعمليات قاعدة البيانات. [مقارنة الإصدارين](https://github.com/pixelstoresy2002-netizen/pixel-store-api/compare/f42833ec64588a6a5d147d881fd910feaaf71123...9fd944caf246eb821b17c4eaea9adc3ad96c18fa)
+- ولّدنا وثيقتَي الإصدار المقبول من مصدره المثبّت وقارنّاهما بنسختين حديثتين من الإنتاج عبر مساواة JSON كاملة. تطابقت OpenAPI 3.1.0، إصدار API ‏1.0.0، بكل مخططاتها الـ57، وتطابقت مجموعة Postman بما فيها الأمثلة. بذلك لم يتغيّر أي method أو DTO أو حقل مطلوب أو غلاف استجابة في العقد المنشور. [OpenAPI](https://api.pixelstoreonline.com/openapi.json) · [Postman](https://api.pixelstoreonline.com/postman-collection.json)
+- راجعنا تسليم Backend المثبّت بنفس SHA. تستمر مصادقة Better Auth واشتراط صلاحية Admin، والتحقق من Origin الفعلي عند الكتابة. تستخدم تعديلات PATCH معرّف السجل وقيمة `expectedUpdatedAt` الصادرة عن الخادم. يستمر فصل 401 للجلسة عن 403 للصلاحية أو المصدر، وتُعاد تعارضات 409 بكود العملية و`requestId`. [تسليم الواجهة](https://github.com/pixelstoresy2002-netizen/pixel-store-api/blob/9fd944caf246eb821b17c4eaea9adc3ad96c18fa/docs/FRONTEND_API_HANDOFF.md) · [تسليم Admin](https://github.com/pixelstoresy2002-netizen/pixel-store-api/blob/9fd944caf246eb821b17c4eaea9adc3ad96c18fa/docs/HANDOFF_ADMIN_MVP.md)
+
+| المسار تحت `/api/admin` | الطرق المنشورة | عقد دورة الحياة |
+| --- | --- | --- |
+| `/products` | GET, POST, PATCH | الإخفاء عبر `isActive: false`. يبقى إنشاء عائلة المتغيرات المخفية ذرياً. إرسال إعدادات السمات أو المعرض يستبدل العلاقات، وحذف الحقل من PATCH يبقيها. |
+| `/taxonomy/{kind}` | GET, POST, PATCH | للفئات والعلامات التجارية ووسوم الاستخدام. الأرشفة عبر `isActive: false`؛ المراجع القائمة قد ترفضها بـ `409 TAXONOMY_REFERENCED`. التزامن أو تضارب المعرّفات يرجع `TAXONOMY_CONFLICT`. تبقى قيود التسلسل الأبوي. |
+| `/offers` | GET, POST, PATCH | التعطيل عبر `isEnabled: false`. يبقى المنتج المرتبط ثابتاً، ويحسب الخادم الحالة حسب النافذة الزمنية. |
+| `/banners` | GET, POST, PATCH | الأرشفة عبر `isActive: false`. تستمر السجلات المؤرشفة ضمن حد خمسة HERO واثنين PROMO، وتبقى الصورة. |
+| `/services` | GET, POST, PATCH | الأرشفة عبر `isActive: false`. المعرض يرتّب حتى خمس صور؛ `items: []` يفك الارتباط ويبقي الوسائط. |
+| `/media` | GET, POST | الرفع بصيغة multipart، بحد 3 MiB. الرفع الجديد 201 وإعادة الملف بنفس مفتاح idempotency تعيد 200. اختيار الصور متاح لحالة READY فقط. |
+| `/settings`، `/customer-requests` | GET, PATCH | تعديل سجل الإعدادات المفرد الموجود، أو حالة الطلب وملاحظاته. تبقى لقطات الاستفسار التاريخية محفوظة. |
+| `/attributes`، `/analytics` | GET | مراجع السمات والإحصاءات للقراءة. كتابة ارتباطات السمات تتم ضمن PATCH المنتج. |
+
+**الحذف والتكامل المتبقي.** لم يظهر DELETE في أي مسار ضمن OpenAPI أو Postman. العمليات المنشورة العشر للقراءة والست للإنشاء/الرفع والسبع للتعديل تغطي التكامل الحالي. أي واجهة حذف دائم تتطلب إصدار Backend يحدّد المورد والمعرّف، وقيود المراجع والأثر على السجلات أو أصول الصور، وشرط التزامن والاستجابة والأخطاء. تبقى مراجعة ذلك الإصدار مهمة مستقلة. [LAP-109](https://linear.app/lap-store/issue/LAP-109)
+
+**تغييرات Admin.** أُضيف SHA المراجع إلى الحارس في `src/lib/backend-version.ts` مع إبقاء الإصدارين السابقين المعتمدين. يتطلب الحارس استجابة HTTP 200 ومطابقة المصدر وSHA بالكامل في كل محاولة. غطّت `src/lib/backend-version.test.ts` و`src/lib/admin-integrations.test.ts` إعادة التحقق، ومنع الطلب قبل الكتابة عند SHA مختصر أو مشابه، وPATCH الأرشفة مع شرط التزامن، ونقل خطأ المراجع بلا إعادة إرسال. بقيت الصفحات والمحررات وعميل API على حالها. اختبارات عمليات الكتابة والرفع معزولة، واقتصرت الطلبات الحية في هذه المراجعة على القراءات العامة.
+
+**نتائج LAP-109 المحلية.** نجحت الاختبارات الكاملة 169/169 (الـ168 السابقة واختبار الأرشفة عبر تغيّر الإصدار)، والاختبارات المركزة 3/3. نجحت TypeScript وESLint وبناء الإنتاج و`git diff --check`؛ سجّل `npm audit` صفر ثغرات. معرّف البناء المحلي `FurligtYBway2VqcJC9FS`. طابق فحص manifest المسارات الثلاثين بالاسم، وتحقق من خلو جدول rewrites للإنتاج ومن مطابقة `next-env.d.ts` لنسخته قبل البناء. تفعيل التوافق في Admin الإنتاجي ينتظر نشر هذا التعديل والتحقق من نسخة الواجهة المنشورة.
+
+## ترحيل لوحة الإدارة إلى App Router — قبول محلي، 2026-12-29
+
+**نطاق القبول.** التغييرات في شجرة العمل على `main` فوق `2a1165bc98db4e31cc21f7f83bdf21ab8095c017`. آخر واجهة إنتاج مقبولة هي البناء `bzqWyCc1YyCAsXGPvl-CO` الموثّق أدناه. تقييم هذه الفقرة يخص البنية المحلية الجديدة. لم يحدث نشر أو تعديل لبيانات المتجر خلال الفحص.
+
+| المرحلة | النتيجة |
+| --- | --- |
+| A — الهيكل والجلسة | بقيت `/login` خارج التخطيط المحمي. التخطيط المشترك يحافظ على القائمة واللغة والجلسة أثناء التنقّل ويحدّد القسم من المسار. روابط العودة بعد الدخول محصورة بمسارات التطبيق. |
+| B — القوائم | لكل قسم صفحة وتحميل مستقل. البحث والتصفية والترتيب والترقيم المدعومون محفوظون في الرابط. لا تحمل القائمة نموذج إنشاء أو تعديل كامل. |
+| C — المحررات | لكل عملية مستقلة صفحة. التعديل المباشر يبحث عن UUID ضمن صفحات المجموعة الموثّقة. تعالج الواجهة غياب السجل ورفض الصلاحية وفشل القراءة. الحفظ الناجح يرجع إلى سياق القائمة ويقرأ البيانات مجدداً. تعارض الحفظ يبقي المسودة في المحرر. |
+| D — تنظيم الملفات | فُصلت سجلات ونماذج المنتجات والطلبات والموارد والوسائط عن التخطيط. بقيت أسعار المتغيرات وسماتها ومعارض الصور ضمن عمليات الحفظ الأصلية. تفاصيل المسارات والملفات في [دليل المشروع](README.md#dashboard-routes). |
+| E — المتصفح | سجّل المالك الدخول في متصفح معزول على localhost. عاد تلقائياً إلى الخدمات. فتحنا القوائم ومحررات السجلات، وفحصنا إنشاء المنتجات والموارد ورفع الوسائط وتعديل الإعدادات بقراءات محمية. تأكّد الرجوع والتقدّم وإعادة تحميل محرر الخدمة، واستعادة نص بحث المنتج بعد الرجوع من محرره. بعد الخروج، أعاد Back عرض صفحة الدخول واختفت بيانات الطلب. |
+
+**العرض والمسودات.** اختُبر محرر الخدمات بعروض 1440 و768 و390 بكسل. فُحص الاتجاهان RTL وLTR والتبديل بين اللغتين مع مسودة غير محفوظة. لم يظهر تمرير أفقي للصفحة في القياسات. اختبارات الحفظ والتعارض والاستجابة غير المؤكدة وتكرار الإرسال استعملت بيانات محلية معزولة.
+
+**الأمان والعقود.** بقيت قراءات الإدارة في المتصفح وتستخدم `credentials: include` و`cache: no-store`. يفصل العميل بين 401 و403. يخلو جدول rewrites في بناء الإنتاج من أي مسار؛ يبقى بروكسي localhost للتطوير. يوم التحقق أعاد [إصدار Backend](https://api.pixelstoreonline.com/api/version) القيمة `9fd944caf246eb821b17c4eaea9adc3ad96c18fa` من `VERCEL_GIT_COMMIT_SHA`. روجعت [OpenAPI 1.0.0](https://api.pixelstoreonline.com/openapi.json) و[Postman](https://api.pixelstoreonline.com/postman-collection.json). استُخدمت نقاط قراءة المجموعات الحالية للصفحات الجديدة. قائمة الإصدارات المعتمدة في `backend-version.ts` تشمل `f42833e` و`edc2b33`. الكتابات التي تتطلب هذه القائمة تبقى محجوبة على الإصدار المرصود إلى أن تُراجع مطابقة عقوده.
+
+**سجل الملفات.** أضيفت صفحات `src/app/(dashboard)` الواردة كاملة في README، والتخطيط المشترك وحدود التحميل والخطأ و`media/layout.tsx` و`src/app/not-found.tsx`. أضيفت وحدات `src/features` و`src/providers/dashboard.tsx` و`src/hooks/{use-draft-navigation,use-management-route}.ts` و`src/components/{DashboardShell,EditorBack,RecordLoader}.tsx`. تضم `src/lib/admin-routing.ts` قواعد المسارات والبحث المرقّم. أزيلت صفحة الجذر القديمة ونُقلت مسؤوليات `src/components/admin/{AdminDashboardClient,AdminResourceManager,AdminSettingsView,DashboardOverview,MediaManagement,ProductManagement,RequestManagement}.tsx` إلى التخطيط والميزات. شملت التعديلات أيضاً `src/app/login/page.tsx` و`src/lib/{api,product-list}.ts`، وملفات الاختبار `admin-routing.test.ts` و`product-list.test.ts` و`product-management.integration.test.mjs` و`test-support/next-router.mjs`، وسكربت الاختبارات في `package.json` والتوثيق. بقيت تعديلات المستخدم السابقة في `admin-integrations.test.ts` خارج هذا الترحيل. إصدارات الحزم وملف القفل على حالها.
+
+**التحقق الآلي.** نجح `npm test` بعدد 168/168، منها الاختبارات السابقة وعددها 159. نجحت TypeScript وESLint وبناء الإنتاج و`git diff --check`، وأعاد `npm audit` صفر ثغرات. طابقت مقارنة آلية جميع مسارات المستخدم الثلاثين في `.next/app-path-routes-manifest.json`. معرّف البناء المحلي `4e3ibCCmmTnI8KIKBP4os`. طُوبق `next-env.d.ts` مع حالته الأصلية بعد البناء.
+
+| قياس بناء الإنتاج المحلي | قبل الترحيل | بعده |
+| --- | ---: | ---: |
+| مسارات التطبيق، باستثناء مسارات Next الداخلية | 2 | 30 |
+| عدد ملفات JavaScript المشار إليها في HTML صفحة النظرة العامة | 8 | 12 |
+| مجموع أحجام هذه الملفات قبل الضغط بالبايت | 765,299 | 638,377 |
+
+انخفض مجموع الملفات الأولية للنظرة العامة بمقدار 126,922 بايت (16.6%). بلغت قائمة المنتجات 670,983 بايت، وإنشاء المنتج 715,791 بايت، وإنشاء الخدمة 674,888 بايت. هذه أحجام ملفات على القرص. لم يُقَس زمن تحميل المستخدم أو حجم النقل المضغوط. سابقاً كان التعديل يفتح السجل الموجود في ذاكرة القائمة. في الاختبار الجديد فتح الرابط المباشر منتجاً في الصفحة الثانية بطلبَي منتجات محميين، وتضمّن الأول وحده المراجع. لم يطلب هذا المحرر بيانات أي قسم آخر. وفي اختبار التخطيط المشترك، استدعى التنقّل بين مسارين محميين فحص الجلسة مرة واحدة؛ واختفى المحتوى عند انتهاء الجلسة أو الخروج.
+
+**شرط القبول على الإنتاج.** بعد نشر المالك نسخة الترحيل، تُطابق نسخة البناء ثم تُفحص عودة تسجيل الدخول إلى رابط تعديل مباشر، وقراءة محمية مباشرة من نطاق API، والتحديث وBack/Forward، والخروج. يظل قبول النسخة المنشورة السابقة مستقلاً عن هذه النتيجة.
+
+## Final service gallery acceptance — 2026-12-28
+
+The service-image blocker is closed for the Admin. This checkpoint supersedes the earlier gallery and readiness decisions below. Production evidence was collected after the [LAP-72 migration](https://linear.app/lap-store/issue/LAP-72) through fresh reads and an owner-authenticated isolated browser.
+
+**Tested releases.** Local and GitHub `main` were `2a1165bc98db4e31cc21f7f83bdf21ab8095c017`. The owner confirmed that this commit was deployed to Admin production. `admin.pixelstoreonline.com` returned HTTP 200 and served Next build `bzqWyCc1YyCAsXGPvl-CO`. GitHub recorded [Vercel deployment `DJyqzGGM2MdnC5Qzt9k1tcnhFeGB` for this SHA](https://vercel.com/pixelstoresy2002-5692/pixel-store-admin/DJyqzGGM2MdnC5Qzt9k1tcnhFeGB) as successful. [Backend version](https://api.pixelstoreonline.com/api/version) reported `f42833ec64588a6a5d147d881fd910feaaf71123` from `VERCEL_GIT_COMMIT_SHA`. LAP-72 records a data migration on this release.
+
+| Service | Admin list | Editor previews | First image / cover (owned image ID) |
+| --- | --- | --- | --- |
+| `cooling-solutions` | 5/5 decoded | 5/5 decoded | `f2112a9b-f828-43e2-a320-e68aa813f588` |
+| `hardware-maintenance` | 5/5 decoded | 5/5 decoded | `cb23db68-e750-4542-b06e-7cdff23391f1` |
+| `security-cameras` | 5/5 decoded | 5/5 decoded | `3cd10b9d-aa82-4739-9d01-5e113b27c3fe` |
+
+After reloading production Admin, a separate authenticated `GET /api/admin/services` supplied the comparison data. All 15 unique images had natural dimensions of 1280×840 and positive rendered widths. Both language views matched each protected URL and localized alt in positions 0–4. All three editors matched the 15 owned IDs, URLs and pairs of alt fields; each editor was closed without saving. The first image of each gallery matched position zero. Fresh public `GET /api/content?section=services` and `GET /api/services/{slug}` agreed on all ordered URLs and bilingual alts, including all three covers. LAP-72 supplies the pre/post migration ID comparison and HTTP 200 delivery receipts; the current run independently checked browser decoding.
+
+**Responsive and collateral checks.** Desktop (1440×900) and mobile (390×844) showed all 15 images in RTL and LTR with no horizontal page overflow. The Arabic mobile editor decoded the first gallery's five images on scrolling into view. Tablet portrait (768×1024) showed all 15 in RTL. In Admin, all five banners decoded at 1672×941. Family A's two gallery images decoded at 1254×1254 and matched the previously accepted owned IDs and cover order. LAP-72 separately compared stored public image references for all 27 products and five banners. No production content was changed or uploaded.
+
+**Final local verification.** `npm test` passed 159/159 with zero skipped. TypeScript, ESLint, production build and `git diff --check` passed. Full `npm audit` reported zero findings across 464 dependencies. Building an isolated copy preserved the workspace `next-env.d.ts` hash; Next emitted its additional-lockfile warning for that copy. This checkpoint updates only the report and retains the pre-existing test changes.
+
+| Decision | Result | Scope |
+| --- | --- | --- |
+| CLIENT DEMO READY | YES | Admin demo, including real service covers, galleries and gallery editors. |
+| MVP OPERATIONAL READINESS | YES | Admin technical scope, including prior accepted production flows and the repaired galleries. |
+| COMMERCIAL LAUNCH READINESS | NO | Owner approval of the commercial catalog, temporary demo content and retained QA asset remains outstanding. Shared storefront release decisions are separate. |
+
+**Linear handoff.** LAP-56 is ready for closure. The Admin portion of LAP-60 passes visual acceptance. The scoped Admin portion of LAP-82 is complete with its previously accepted authentication, request and write evidence; exact historical mutation status codes remain unobserved. The shared LAP-60 and LAP-82 still require separate Customer/manual acceptance. LAP-54, LAP-55, LAP-58, LAP-96, LAP-97 and LAP-103 are Done per the owner. No Linear status was changed.
+
+## Independent acceptance gaps — 2026-12-28
+
+This checkpoint updates the release and issue decisions below. The earlier production receipts remain the evidence for the restored product and content changes and the single unattached READY upload.
+
+### Production regression after the localhost fix
+
+Local and GitHub `main` pointed to `2a1165bc98db4e31cc21f7f83bdf21ab8095c017`, which includes the loopback fix. GitHub recorded a successful [Vercel deployment for that commit](https://vercel.com/pixelstoresy2002-5692/pixel-store-admin/DJyqzGGM2MdnC5Qzt9k1tcnhFeGB). The production hostname served Next build `bzqWyCc1YyCAsXGPvl-CO` (HTTP 200). The public login HTML did not expose a Vercel deployment ID for an independent exact alias-to-SHA match. The [Backend version endpoint](https://api.pixelstoreonline.com/api/version) reported `f42833ec64588a6a5d147d881fd910feaaf71123` from `VERCEL_GIT_COMMIT_SHA`.
+
+The owner signed in on the isolated production tab. The dashboard still showed 27 total and 27 active products after reload. A direct authenticated read at `https://api.pixelstoreonline.com/api/admin/analytics` returned the matching counts. Production bundle `1hc2yif2bel2p.js` contained the Backend origin. Both `/api/auth/get-session` and `/api/admin/analytics` returned HTTP 404 on the **Admin** origin. Together these checks verify direct production routing and the absence of the localhost proxy at the tested paths. The browser returned to `/login` after sign-out. The browser checks used rendered results and authenticated read-back; individual browser request status codes were not captured.
+
+### Remaining Linear issues
+
+| Issue | Production evidence | Isolated coverage and acceptance decision |
+| --- | --- | --- |
+| LAP-54 — taxonomy | The earlier Family A product-to-Office association was saved and restored. The independent Office-to-Laptops edit through the tag editor has no live write receipt. | Versioned parent assignment and removal, self/direct-child restrictions, referenced archive rejection, conflict feedback and draft retention are covered. The tag-editor test adds a category on page two, removes another, preserves a third off-page ID, and verifies all three outcomes after the protected list reload. Frontend criteria pass. A live tag-side receipt, if required for closure, is limited to the previously authorized staging fixture. |
+| LAP-55 — settings and requests | Protected settings read and historical request display were previously accepted. Commercial settings and customer requests were left untouched. | A stateful settings fixture verifies invalid rate feedback without a PATCH, correction, an explicit nullable field clear, the minimal versioned PATCH and persistence after reopening. Existing tests cover server-normalized values, the next version, conflicts, draft recovery, errors and retry. Request status/notes and historical snapshots have existing isolated coverage. Eligible for closure under the agreed fixture-based settings acceptance. The deployed request contract supports GET/PATCH only. |
+| LAP-103 — managed media | Previously accepted one authenticated upload, READY library read, delivery and four picker surfaces. Existing gallery and variant references were observed. Live attachment PATCH was not exercised. | Product cover/order, variant-owned references and detach restrictions, category/HERO/PROMO image selection and READY filtering are covered. The new service test attaches READY media, moves it to the first position, reloads, then detaches the original association. The second PATCH uses the returned owned image ID and current version, omits unrelated fields and issues no asset deletion. Upload and frontend attachment criteria pass with separate live and fixture evidence. |
+| LAP-56 — offers, banners and services | Prior content writes and restoration stand. In the current Admin build all 15 service previews still show unavailable. Each protected service row (cooling, maintenance, cameras) has five root-relative delivery paths, ordered 0–4, with Arabic and English alt text on every image. | Remains open for Backend/content delivery. After the Backend owner replaces the references, verify all 15 actual previews against service, order and alt text. |
+
+LAP-58, LAP-96 and LAP-97 are Done. LAP-30/46 retain their earlier UI evidence and backlog status. No issue status was changed. No production business write, upload or new staging environment was needed for this checkpoint.
+
+### Verification and readiness
+
+The changes in this checkpoint are isolated tests and this report. The full suite passed **159/159** with zero skips. The four focused taxonomy, media and settings checks passed. TypeScript, ESLint and `git diff --check` passed. The last production build and zero-finding npm audit are from the previous checkpoint. The application and dependency files were unchanged in this follow-up.
+
+| Decision | Result | Remaining action |
+| --- | --- | --- |
+| CLIENT DEMO READY (full scope) | NO | Backend/content owner must restore the 15 service images for the client-facing walkthrough. |
+| MVP OPERATIONAL READINESS (full scope) | NO | Recheck image delivery in the Admin after the content fix. The separate taxonomy and media evidence limits are recorded above. |
+| COMMERCIAL LAUNCH READINESS | NO | Recheck complete operational acceptance and obtain the owner's commercial decision on prelaunch content and the retained QA asset. |
+
 ## Final acceptance result — 2026-12-28
 
 This result supersedes the earlier pending-write and restoration checkpoints below.

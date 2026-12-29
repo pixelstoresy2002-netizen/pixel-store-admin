@@ -29,7 +29,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}, signal
       ...init,
       signal,
       credentials: 'include',
-      ...(useLocalProxy && { cache: 'no-store' }),
+      cache: 'no-store',
       headers: { accept: 'application/json', ...init.headers },
     });
   } catch (error) {
