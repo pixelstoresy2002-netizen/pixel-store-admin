@@ -30,24 +30,38 @@ test('decimal USD conversion is exact, bounded, and rejects extra precision', ()
   assert.throws(() => formatUsdCents(100_000_001));
 });
 
+test('new product drafts generate bounded ASCII links from Arabic, accents and punctuation', () => {
+  for (const nameAr of ['محول طاقة','Écran & Clavier','!!!','حاسوب '.repeat(32)]) {
+    const draft = {...emptyProductDraft(),nameAr,categoryId,brandId,priceUsd:'1.00'};
+    const payload=buildCreatePayload(draft);
+    assert.match(payload.slug,/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+    assert.ok(payload.slug.length <= 120);
+    assert.equal(buildCreatePayload(draft).slug,payload.slug);
+    assert.notEqual(buildCreatePayload({...draft,slugSeed:crypto.randomUUID()}).slug,payload.slug);
+    assert.ok(!('sku' in payload) && !('slugSeed' in payload));
+  }
+});
+
 test('create sends only permitted Arabic-first fields and generated SKU omission', () => {
   const draft = { ...emptyProductDraft(), slug: 'pixel-one', nameAr: ' منتج ', priceUsd: '123.45', categoryId, brandId };
   assert.deepEqual(buildCreatePayload(draft), { slug: 'pixel-one', nameAr: 'منتج', priceUsdCents: 12345, categoryId, brandId });
-  assert.deepEqual(buildCreatePayload({ ...draft, sku: 'LEGACY_1', nameEn: 'Product', descriptionAr: 'وصف', descriptionEn: 'Description' }),
-    { slug: 'pixel-one', nameAr: 'منتج', priceUsdCents: 12345, categoryId, brandId, sku: 'LEGACY_1', nameEn: 'Product', descriptionAr: 'وصف', descriptionEn: 'Description' });
-  assert.throws(() => buildCreatePayload({ ...draft, sku: 'legacy sku' }), /SKU/);
+  assert.deepEqual(buildCreatePayload({ ...draft, nameEn: 'Product', descriptionAr: 'وصف', descriptionEn: 'Description' }),
+    { slug: 'pixel-one', nameAr: 'منتج', priceUsdCents: 12345, categoryId, brandId, nameEn: 'Product', descriptionAr: 'وصف', descriptionEn: 'Description' });
+  const oldDraft = { ...draft, sku: 'legacy sku' };
+  assert.equal('sku' in buildCreatePayload(oldDraft), false);
 });
 
 test('edit preserves legacy SKU, omitted translations, and optimistic version', () => {
   const draft = draftFromProduct(product);
-  assert.equal(draft.nameEn, '');
-  assert.equal(draft.descriptionEn, '');
+  assert.equal(draft.nameEn, product.name.en);
+  assert.equal(draft.descriptionEn, product.description.en);
   assert.equal(buildPatchPayload(product, draft), null);
-  assert.deepEqual(buildPatchPayload(product, { ...draft, clearNameEn: true, clearDescriptionEn: true }),
+  assert.deepEqual(buildPatchPayload(product, { ...draft, nameEn: '', descriptionEn: '' }),
     { id, expectedUpdatedAt: updatedAt, nameEn: null, descriptionEn: null });
   assert.deepEqual(buildPatchPayload(product, { ...draft, nameAr: 'منتج جديد', stockStatus: 'ON_REQUEST' }),
     { id, expectedUpdatedAt: updatedAt, nameAr: 'منتج جديد', stockStatus: 'ON_REQUEST' });
-  assert.throws(() => buildPatchPayload(product, { ...draft, sku: '' }), /cannot be cleared/);
+  const staleDraft = { ...draft, sku: '', slug: 'different' };
+  assert.equal(buildPatchPayload(product, staleDraft), null);
 });
 
 test('edit clears an existing English translation explicitly and omits untouched values', () => {
@@ -174,16 +188,14 @@ test('existing hidden product still saves variant changes with a versioned PATCH
   } } }]);
 });
 
-test('simple create applies supported visibility, condition, and stock in a versioned follow-up', async () => {
-  const draft = { ...emptyProductDraft(), slug: 'pixel-one', nameAr: 'منتج', categoryId, brandId,
-    priceUsd: '9.99', isActive: false, condition: 'USED' as const, stockStatus: 'ON_REQUEST' as const };
-  const calls: unknown[] = [];
-  await saveProductDraft(undefined, draft, async (_method, payload) => {
-    calls.push(payload);
-    return calls.length === 1 ? { ...product, priceUsdCents: 999, isActive: true, description: { ar: 'منتج', en: 'منتج' } } : product;
-  }, undefined, undefined, async () => true);
-  assert.deepEqual(calls[0], { slug: 'pixel-one', nameAr: 'منتج', priceUsdCents: 999, categoryId, brandId });
-  assert.deepEqual(calls[1], { id, expectedUpdatedAt: updatedAt, condition: 'USED', stockStatus: 'ON_REQUEST', isActive: false });
+test('simple creation rejects update-only choices before any write', async () => {
+  const draft = { ...emptyProductDraft(), nameAr: 'منتج', categoryId, brandId, priceUsd: '9.99' };
+  for (const choice of [{isActive:false},{condition:'USED' as const},{stockStatus:'ON_REQUEST' as const}]) {
+    let writes = 0;
+    await assert.rejects(saveProductDraft(undefined, {...draft,...choice}, async () => { writes++; return product; },
+      undefined, undefined, async () => true), /after creation/);
+    assert.equal(writes, 0);
+  }
 });
 
 test('product metadata updates preserve omitted variants and use versioned documented fields', () => {
@@ -193,7 +205,7 @@ test('product metadata updates preserve omitted variants and use versioned docum
   draft.useCaseTagIds = ['550e8400-e29b-41d4-a716-446655440050'];
   draft.laptopSpecs = { processor: 'CPU', memory: null, storage: null, display: null };
   draft.merchandising = { ...draft.merchandising!, isFeatured: true, sortOrder: '4' };
-  assert.deepEqual(buildPatchPayload(configured, draft), { id, expectedUpdatedAt: updatedAt, priceUsdCents: 9999, useCaseTagIds: ['550e8400-e29b-41d4-a716-446655440050'], isFeatured: true, sortOrder: 4, laptopSpecs: { processor: 'CPU' } });
+  assert.deepEqual(buildPatchPayload(configured, draft), { id, expectedUpdatedAt: updatedAt, priceUsdCents: 9999, useCaseTagIds: ['550e8400-e29b-41d4-a716-446655440050'], isFeatured: true, laptopSpecs: { processor: 'CPU' } });
   const base = draftFromProduct(configured); base.laptopSpecs = { processor: null, memory: null, storage: null, display: null };
   assert.throws(() => buildPatchPayload(configured, base), /at least one/);
 });
@@ -240,7 +252,7 @@ test('unknown release blocks simple creation, atomic creation and metadata PATCH
     { key: 'new', value: 'L', priceUsd: '2.00', stockStatus: 'IN_STOCK' as const, imageId: '', isActive: true },
   ] };
   let writes = 0;
-  for (const [existing, input] of [[undefined, draft], [undefined, variant], [product, { ...draft, nameEn: 'Changed' }]] as const) {
+  for (const [existing, input] of [[undefined, {...draft,isActive:true}], [undefined, variant], [product, { ...draft, nameEn: 'Changed' }]] as const) {
     await assert.rejects(saveProductDraft(existing, input, async () => { writes++; return product; }, undefined, async () => true, async () => false),
       (err: unknown) => err instanceof ProductSaveError && err.draft === input && /release could not be verified/.test(err.message));
   }
@@ -271,19 +283,19 @@ test('a stored legacy SKU and empty stored description survive unrelated edits',
   const legacy = { ...product, sku: 'LEGACY / 42', description: { ar: '', en: '' } };
   const draft = draftFromProduct(legacy);
   assert.deepEqual(buildPatchPayload(legacy, { ...draft, isActive: true }), { id, expectedUpdatedAt: updatedAt, isActive: true });
-  assert.throws(() => buildCreatePayload(draft), /SKU/);
+  assert.equal('sku' in buildCreatePayload(draft), false);
 });
 
-test('simple create follow-up preserves the server SKU, translations and metadata', async () => {
-  const draft = { ...emptyProductDraft(), slug: 'pixel-one', nameAr: 'منتج', priceUsd: '5.00', categoryId, brandId, isActive: false };
-  const stored = { ...product, isActive: true, sku: 'SERVER / 42', name: { ar: 'منتج', en: 'Stored name' } };
+test('simple create accepts the server defaults, SKU and translations with exactly one POST', async () => {
+  const draft = { ...emptyProductDraft(), slug: 'pixel-one', nameAr: 'منتج', priceUsd: '5.00', categoryId, brandId, isActive: true };
+  const stored = { ...product, isActive: false, sku: 'SERVER / 42', name: { ar: 'منتج', en: 'Stored name' } };
   const calls: unknown[] = [];
-  await saveProductDraft(undefined, draft, async (method, payload) => { calls.push([method, payload]); return stored; },
+  const saved = await saveProductDraft(undefined, draft, async (method, payload) => { calls.push([method, payload]); return stored; },
     undefined, undefined, async () => true);
   assert.deepEqual(calls, [
     ['POST', { slug: 'pixel-one', nameAr: 'منتج', priceUsdCents: 500, categoryId, brandId }],
-    ['PATCH', { id, expectedUpdatedAt: updatedAt, isActive: false }],
   ]);
+  assert.equal(saved, stored);
 });
 
 test('changing product gallery alt text retains stored image order and association IDs', () => {

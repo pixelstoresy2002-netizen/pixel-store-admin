@@ -1,5 +1,7 @@
 'use client';
+import AdminSelect from '@/components/AdminSelect';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { scheduleInstant, scheduleLocalValue } from '@/lib/syria-time';
 import { ApiError } from '@/lib/api';
 import {
   fetchResource,
@@ -30,6 +32,8 @@ import { RecordLoader } from '@/components/RecordLoader';
 import { titles, apiFeedback, errorMessages, reloadCodes, resourceBase, resourceCopy } from './presentation';
 import { useDashboard } from '@/providers/dashboard';
 import { useManagementRoute } from '@/hooks/use-management-route';
+import { linkedCount, LinkedProducts, productLabel, ReferenceStatus, useProductDirectory } from '@/features/products/ProductReferences';
+
 function initialEditor(kind: ResourceKind, item?: ResourceRecord) {
   const images =
     kind === 'services' && item && Array.isArray(item.images)
@@ -64,7 +68,7 @@ export default function ResourceEditor({ kind, id }: { kind: ResourceKind; id?: 
       }
       return findRecord<ResourceRecord, Awaited<ReturnType<typeof fetchResource>>>(
         id,
-        (page, s) => fetchResource(kind, page, s),
+        (page, s) => fetchResource(kind, page, s, undefined, 50),
         signal,
       );
     },
@@ -89,6 +93,10 @@ function ResourceForm({
   finish: () => void;
 }) {
   const { lang, setDirty, setBusy } = useDashboard();
+  const route = useManagementRoute(resourceBase(kind));
+  const directory = useProductDirectory(kind === 'offers' || (kind === 'use-case-tags' && !!item && linkedCount(item) !== 0));
+  const products = directory.result && directory.result !== 'error' ? directory.result.products : [];
+  const offerProduct = products.find(product => product.id === item?.productId);
   const editorTitleId = useId();
   const editorErrorId = useId();
   const [editor, updateEditor] = useState(() => initialEditor(kind, item));
@@ -155,11 +163,14 @@ function ResourceForm({
       <h2 id={editorTitleId} className="font-bold">
         {editor.item ? t.edit : t.create} · {titles[kind][lang]}
       </h2>
+      {kind === 'use-case-tags' && item && <LinkedProducts directory={directory} lang={lang} item={item}
+        from={resourceBase(kind) + '/' + item.id + '/edit' + (route.params.size ? '?' + route.params.toString() : '')} />}
       {kind === 'offers' && (
         <div className="space-y-1 text-sm text-slate-600">
-          {editor.item && (
+          <ReferenceStatus directory={directory} lang={lang} />
+          {editor.item && directory.result && directory.result !== 'error' && (
             <p>
-              {lang === 'ar' ? 'معرّف المنتج' : 'Product ID'} <bdi>{String(editor.item.productId)}</bdi>
+              {lang === 'ar' ? 'المنتج' : 'Product'}: <bdi>{offerProduct ? productLabel(offerProduct, lang) : lang === 'ar' ? 'غير متاح' : 'Unavailable'}</bdi>
             </p>
           )}
           <p>
@@ -199,7 +210,7 @@ function ResourceForm({
       )}
       <fieldset disabled={saving} aria-busy={saving} className="grid gap-3 border-0 p-0 sm:grid-cols-2">
         {resourceFields[kind]
-          .filter((field) => !(editor.item && field.createOnly))
+          .filter((field) => field.key !== 'slug' && !(editor.item && field.createOnly))
           .map((field) =>
             field.key === 'parentId' || field.key === 'categoryIds' ? (
               <CategoryRelationshipPicker
@@ -226,7 +237,6 @@ function ResourceForm({
                       alt=""
                       lang={lang}
                     />
-                    <bdi className="break-all text-xs">{String(editor.draft.mediaId)}</bdi>
                     <button
                       type="button"
                       className="ms-2 underline"
@@ -261,7 +271,14 @@ function ResourceForm({
               <label key={field.key} className="text-sm font-semibold">
                 {field[lang]}
                 {field.required && !editor.item ? ' *' : ''}
-                {field.type === 'boolean' ? (
+                {field.key === 'productId' ? (
+                  <AdminSelect lang={lang} aria-label={field[lang]} value={String(editor.draft.productId)} disabled={!products.length}
+                    onChange={event => setEditor({ ...editor, draft: { ...editor.draft, productId: event.target.value } })}
+                    className="mt-1 block w-full rounded border p-2">
+                    <option value="">{lang === 'ar' ? 'اختر المنتج' : 'Select product'}</option>
+                    {products.map(product => <option key={product.id} value={product.id}>{productLabel(product, lang)}</option>)}
+                  </AdminSelect>
+                ) : field.type === 'boolean' ? (
                   <input
                     type="checkbox"
                     checked={editor.draft[field.key] === true}
@@ -270,8 +287,16 @@ function ResourceForm({
                     }
                     className="ms-2"
                   />
+                ) : field.type === 'date' ? (
+                  <input type="datetime-local" step="any" lang={lang === 'ar' ? 'ar-SY' : 'en-GB'}
+                    value={scheduleLocalValue(String(editor.draft[field.key])) || String(editor.draft[field.key] ?? '')}
+                    onChange={event => {
+                      const wall = event.target.value;
+                      const value = scheduleInstant(wall, String(editor.item?.[field.key] ?? '')) ?? wall;
+                      setEditor({ ...editor, draft: { ...editor.draft, [field.key]: value } });
+                    }} className="mt-1 block w-full rounded border p-2 font-normal" />
                 ) : field.type === 'banner-kind' || field.type === 'destination' ? (
-                  <select
+                  <AdminSelect lang={lang}
                     value={String(editor.draft[field.key])}
                     onChange={(event) =>
                       setEditor({ ...editor, draft: { ...editor.draft, [field.key]: event.target.value } })
@@ -293,12 +318,11 @@ function ResourceForm({
                         {value}
                       </option>
                     ))}
-                  </select>
+                  </AdminSelect>
                 ) : (
                   <input
                     type="text"
                     dir={field.key.endsWith('Ar') ? 'rtl' : 'ltr'}
-                    placeholder={field.type === 'date' ? '2027-01-01T12:00:00+03:00' : undefined}
                     inputMode={field.type === 'number' ? 'numeric' : undefined}
                     value={String(editor.draft[field.key])}
                     onChange={(event) =>

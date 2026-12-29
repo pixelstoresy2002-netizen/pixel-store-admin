@@ -121,7 +121,7 @@ export default function Settings({ edit = false }: { edit?: boolean }) {
       ? {
           title: 'إعدادات المتجر',
           loading: 'جارٍ تحميل الإعدادات…',
-          failed: 'تعذّر تحميل الإعدادات أو حفظها. تحقق من الحقول والصلاحيات ونسخة API.',
+          failed: 'تعذّر تحميل الإعدادات أو حفظها. تحقق من الحقول والصلاحيات وأعد المحاولة.',
           conflict: 'تغيّرت الإعدادات على الخادم. احتفظ بالمسودة وحدّث البيانات قبل المحاولة.',
           retry: 'إعادة المحاولة',
           save: 'حفظ التغييرات',
@@ -132,7 +132,7 @@ export default function Settings({ edit = false }: { edit?: boolean }) {
       : {
           title: 'Store settings',
           loading: 'Loading settings…',
-          failed: 'Could not load or save settings. Check fields, permissions and the API version.',
+          failed: 'Could not load or save settings. Check the fields and permissions, then try again.',
           conflict: 'Settings changed on the server. Keep your draft and refresh before retrying.',
           retry: 'Retry',
           save: 'Save changes',

@@ -1,3 +1,4 @@
+import { managementPageSize } from './pagination.ts';
 import { apiBaseUrl, apiRequest } from './api.ts';
 import { verifyBackendMvp } from './backend-version.ts';
 import type { Pagination } from '../types/api.ts';
@@ -15,9 +16,9 @@ export function normalizeMedia(data: unknown): { items: ManagedMedia[]; paginati
   if (![p.page, p.limit, p.total, p.totalPages].every(Number.isSafeInteger) || (p.page as number) < 1 || (p.page as number) > 10000 || data.items.length > (p.limit as number) || (p.limit as number) < 1 || (p.limit as number) > 50 || (p.total as number) < 0 || (p.totalPages as number) < 0) throw new MediaValidationError('Invalid media pagination');
   return { items: data.items as ManagedMedia[], pagination: p as Pagination };
 }
-export async function fetchMedia(page: number, signal?: AbortSignal) {
+export async function fetchMedia(page: number, signal?: AbortSignal, limit = managementPageSize) {
   if (!Number.isInteger(page) || page < 1 || page > 10000) throw new MediaValidationError('Invalid media pagination');
-  return normalizeMedia((await apiRequest<unknown>(`/api/admin/media?page=${page}&limit=20`, {}, signal)).data);
+  return normalizeMedia((await apiRequest<unknown>(`/api/admin/media?page=${page}&limit=${limit}`, {}, signal)).data);
 }
 export async function validateImage(file: File): Promise<void> {
   if (!file.size || file.size > 3 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new MediaValidationError('Select a JPEG, PNG or WebP image up to 3 MiB.');

@@ -136,7 +136,7 @@ test('new-product attributes are blocked before POST; API validation and conflic
   let mutations = 0;
   await assert.rejects(saveProductDraft(undefined, draft, async () => { mutations++; return product; }), ProductSaveError);
   assert.equal(mutations, 0);
-  assert.match(productErrorMessage(Object.assign(new Error('Invalid attribute'), { code: 'INVALID_ATTRIBUTE', status: 400 })), /rejected the attributes/);
+  assert.match(productErrorMessage(Object.assign(new Error('Invalid attribute'), { code: 'INVALID_ATTRIBUTE', status: 400 })), /conflicting English translations/);
   assert.match(productErrorMessage(Object.assign(new Error('Conflict'), { code: 'PRODUCT_CONFLICT', status: 409 })), /Refresh before retrying/);
 });
 
@@ -235,4 +235,36 @@ test('text value selection keeps the existing association and explicitly control
   }
   draft.attributes[0].nameAr = 'مختلف';
   assert.throws(() => buildAttributeConfiguration(product, draft), /reference IDs changed/);
+});
+
+test('an uncreated product keeps all drafted specifications and never sends a partial creation', async () => {
+  for (const variantFamily of [false, true]) {
+    for (const specs of [
+      { attributes: draftFromProduct(product).attributes },
+      { laptopSpecs: { processor: 'CPU', memory: null, storage: null, display: null } },
+    ]) {
+      const draft = { ...emptyProductDraft(), variantsEnabled: variantFamily, ...specs };
+      let writes = 0;
+      await assert.rejects(saveProductDraft(undefined, draft, async () => { writes++; return product; }),
+        (error: unknown) => error instanceof ProductSaveError && error.draft === draft && !error.created);
+      assert.equal(writes, 0);
+    }
+  }
+});
+
+test('overlapping device and shared fields retain both records and can be cleared independently', () => {
+  const laptopSpecs = { processor: null, memory: '16 GB', storage: null, display: null };
+  const row = { ...attribute, name: { ar: 'الذاكرة', en: 'RAM' } };
+  const item = { ...product, attributes: [row], laptopSpecs };
+  const draft = draftFromProduct(item);
+  assert.equal(buildPatchPayload(item, draft), null);
+  assert.deepEqual(buildPatchPayload(item, { ...draft, laptopSpecs: { ...laptopSpecs, memory: null } }),
+    { id, expectedUpdatedAt: updatedAt, laptopSpecs: { memory: null } });
+  assert.deepEqual(buildPatchPayload(item, { ...draft, attributes: [] }),
+    { id, expectedUpdatedAt: updatedAt, attributeConfiguration: { items: [], createMissing: false } });
+  const deviceOnly = { ...item, attributes: [] };
+  assert.throws(() => buildPatchPayload(deviceOnly, draft), /association ID|device field/);
+  assert.throws(() => buildPatchPayload(deviceOnly, { ...draftFromProduct(deviceOnly), attributes: [
+    { key: 'new', nameAr: 'الذاكرة', nameEn: 'Memory', valueAr: '32 GB', valueEn: '' },
+  ] }), /device field/);
 });

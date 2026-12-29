@@ -1,5 +1,26 @@
 # Admin MVP integration status
 
+## قبول App Router وLAP-109 بعد النشر — 2026-12-29
+
+| ما تم التحقق منه | دليل الإنتاج |
+| --- | --- |
+| Admin | طابق `main` محلياً وعلى GitHub الـ commit الكامل `64ca3facc7b2cd382f10eaa892dd6091e8bfb31e`. نجح فحص Vercel له عند 13:41:41 UTC وأشار إلى النشر `AkBkfP4j5x6Ct3R4d7vLP3dseVXZ`. قدّم `admin.pixelstoreonline.com` بناء Next ‏`QDIoOtnFgAZlkhPm7WJfA`؛ حزمة `24ijgrkkw6yuq.js` من نفس النطاق تحتوي `data-deployment-id` بالقيمة `dpl_AkBkfP4j5x6Ct3R4d7vLP3dseVXZ`. [حالة الـ commit](https://api.github.com/repos/pixelstoresy2002-netizen/pixel-store-admin/commits/64ca3facc7b2cd382f10eaa892dd6091e8bfb31e/status) · [نشر Vercel](https://vercel.com/pixelstoresy2002-5692/pixel-store-admin/AkBkfP4j5x6Ct3R4d7vLP3dseVXZ) · [حزمة النطاق الفعلي](https://admin.pixelstoreonline.com/_next/static/immutable/chunks/24ijgrkkw6yuq.js) |
+| Backend والتوجيه | أعاد `GET /api/version` على نطاق API كود 200 و`9fd944caf246eb821b17c4eaea9adc3ad96c18fa` من `VERCEL_GIT_COMMIT_SHA`. وجدنا عنوان Backend المباشر وSHA المراجع في حزم الإنتاج. أعادت مسارات `/api/auth/get-session` و`/api/admin/analytics` و`/api/version` كود 404 على **نطاق Admin**. أعاد analytics على **نطاق API** دون جلسة `401 ADMIN_AUTH_REQUIRED` مع السماح بـ Origin الإنتاج وcredentials. عرضت اللوحة في المتصفح المعزول 27 منتجاً، منها 27 فعّالاً، بجلسة مصادق عليها. [إصدار Backend](https://api.pixelstoreonline.com/api/version) |
+| المسارات | استخرجنا الـ30 مساراً من commit النشر وفحصناها عبر GET على نطاق الإنتاج. رجعت كلها 200 مع تطابق `x-matched-path`؛ للمسارات الديناميكية استُخدم UUID لفحص مطابقة القالب. أعادت `/taxonomy` صفحة Next تحمل `NEXT_REDIRECT` ثم انتقل المتصفح إلى `/taxonomy/categories`. مسار اختباري غير موجود رجع 404. التحقق من وجود مسار مستقل عن وجود سجل تجاري بذلك المعرّف. |
+| التنقّل والنماذج | فُتح محرر خدمة حقيقية وأعيد تحميله. أعاد Back قائمة الخدمات دون نموذج وأعاد Forward نموذجاً واحداً مع تمييز الخدمات في القائمة الجانبية. فُتح محرر Family A مباشرة. أعادت قائمة البانرات صفر نماذج، وفتح رابط الإضافة نموذجاً واحداً في `/banners/new`. |
+| سياق القائمة واللغة | بعد فتح محرر سجل ثم الرجوع منه دون حفظ، عاد الرابط بدقة إلى `/products?sort=sku&page=2`. وبحث مستقل أعاد `PXL-PRELAUNCH-DEMO-A` ونفس رابط التصفية بعد الرجوع. بقيت الإنجليزية وLTR عبر التنقّل وإعادة التحميل، وطُوبقت معاينات الخدمات أولاً بالعربية ثم بالإنجليزية. |
+| معاينات الصور | عُرضت الصور الخمس عشرة في قائمة الخدمات، كلّها مكتملة التحميل وبعرض فعلي موجب، بنفس الترتيب في اللغتين. أعادت تفاصيل `cooling-solutions` و`hardware-maintenance` و`security-cameras` خمسة روابط فريدة لكل خدمة، مرتبة 0–4 مع نص بديل في اللغتين، وكل روابط التسليم رجعت `200 image/png`. فُحصت أيضاً معاينات محرر خدمة التبريد الخمس (1280×840)، وبانرات الإدارة الخمسة (1672×941)، وصورتا معرض Family A بعد إظهارهما في المحرر (1254×1254). |
+| الموارد | أعادت ملفات JavaScript الفريدة الـ23 المشار إليها في صفحات المسارات كود 200، وكذلك ملف CSS المستخدم في صفحة إنشاء المنتج. |
+| الخروج والحماية | بعد تسجيل الخروج من الجلسة المعزولة عاد التطبيق إلى الدخول. زر Back أعاد رابط دخول مع وجهة المنتج، وبقيت لوحة الإدارة مخفية. فتح `/services` مباشرة أعاد `/login?next=%2Fservices`. |
+
+**اختبارات الكتابة.** نجحت الاختبارات المعزولة المستهدفة 9/9 على commit النشر. غطّت مطابقة SHA ومصدره، منع الكتابة قبل إرسالها عند إصدار غير معتمد، HTTP 409 للأرشفة والمراجع والتزامن، واحتفاظ محررات المنتجات والتصنيف والإعدادات بالمسودات. اقتصر التفاعل الحي على المصادقة والقراءة والتنقّل. لم تُرسل كتابات أعمال أو عمليات حذف أو رفع.
+
+**الدخول الجديد والقراءة المباشرة.** سجّل المالك الدخول في تبويب الإنتاج المعزول بعد الخروج. عاد النموذج تلقائياً إلى `/services`، وبقيت الجلسة واللغة بعد إعادة التحميل. عرضت النظرة العامة الأرقام نفسها، وأعادت قراءة `https://api.pixelstoreonline.com/api/admin/analytics` من المتصفح المصرّح له غلاف بيانات يضم `products` و`customerRequests` و`offers` و`services` و`asOf`. لم يُرصد كود HTTP لقراءة المتصفح المحمية أو لإرسال نموذج الدخول. أُعيدت الواجهة للعربية وأُغلقت الجلسة؛ زر Back أعاد صفحة الدخول دون قائمة الإدارة. لم يسجّل المتصفح تحذيرات أو أخطاء أو رسائل hydration خلال العينة المفحوصة.
+
+**ملاحظة انتقال بين الإصدارين.** مرة واحدة، عند الرجوع من مستند JSON على نطاق Backend إلى `/`، عرض المتصفح واجهة الجذر القديمة بأزرار الأقسام والحزمة `1hc2yif2bel2p.js`. أعادت إعادة تحميل الصفحة فوراً التخطيط الجديد والإنجليزية المحفوظة. تكرار نفس الرجوع عبر النطاقين بعد التحديث أعاد التخطيط الجديد أيضاً. وأكّدت قراءة مستقلة للجذر كود 200 والبناء `QDIoOtnFgAZlkhPm7WJfA` وحزمة النشر الجديد مع `Cache-Control: public, must-revalidate, max-age=0`. لم يُحسم أي مستوى من التخزين أعاد المستند القديم. نجح الرجوع والتقدّم داخل مسارات التطبيق، ونجح حجب المحتوى بعد الخروج.
+
+**الحكم.** مقبول على الإنتاج لتوافق LAP-109 ومسارات App Router مع ملاحظة الاستعادة العابرة أعلاه. LAP-109 مؤهلة للنقل إلى Done لهذا الإصدار. لم تُعدّل حالة Linear. يتطلب إصدار Backend بعقد مختلف مراجعة جديدة. اقتصر تعديل المستودع في هذا القبول على هذا السجل.
+
 <a id="lap-109"></a>
 
 ## LAP-109 — توافق إصدار Backend، 2026-12-29
@@ -399,3 +420,79 @@ Local verification passed TypeScript, ESLint, 146 isolated tests (including eigh
 - `src/types/api.ts`.
 
 Other modified and untracked files visible in Git status predated this integration and were preserved.
+
+## Local UX acceptance · 2026-12-29
+
+Tested the working tree on `main` based on `64ca3fa`. Login confirms the cookie-backed Better Auth session once and hands its user ID to the shared layout in memory. Cold navigation still checks the session before mounting protected content. Errors, expiration, logout and safe return routes remain covered.
+
+Use-case tag screens resolve linked products across the protected product pages and compare the results with the taxonomy count. The API has no product filter by tag. Each screen shares one paginated read across its rows. Links show localized names and SKUs, with the source tag route and query retained on return. Offer selection, media previews and category selections also use human-readable labels. IDs remain in routes and versioned write payloads.
+
+In the isolated localhost browser, signing in returned to the requested tag list. Opening the Gaming & Esports tag, pressing Enter on the HyperX Cloud III link and returning from product `PXL-AUD-001` opened the same tag editor. Desktop (1366 × 850) and mobile (390 × 844) checks found no horizontal page overflow on the sampled screens. An offer starting at `2027-01-25T00:00:00.000Z` displayed 03:00 in Arabic and English and opened at 03:00 in its editor. The final browser check produced no new console warnings or errors. Browser checks used authenticated reads. Schedule edits and ID-based write payloads were tested with isolated fixtures.
+
+All 176 tests passed. TypeScript, ESLint, the 30-route production build and the dependency audit passed (zero reported vulnerabilities). The original bytes of `next-env.d.ts` were preserved.
+
+Files for this local batch:
+
+- Entry points and shared UI: `src/app/layout.tsx`, `src/app/login/page.tsx`, `src/app/globals.css`, `src/providers/login-transition.tsx`, `src/components/DashboardShell.tsx`, `src/components/EditorBack.tsx`.
+- Under `src/components/admin/`: `CategoryRelationshipPicker.tsx`, `GalleryEditor.tsx`, `ProductAttributesEditor.tsx`, `ProductTagPicker.tsx`, `PublicBanners.tsx`, `PublicOffers.tsx`, `PublicServices.tsx`, `ReadyMediaPicker.tsx`, `RequestHistoryDetails.tsx`.
+- Under `src/features/`: `media/MediaList.tsx`, `overview/DashboardOverview.tsx`, `products/ProductEditor.tsx`, `products/ProductList.tsx`, `products/ProductReferences.tsx`, `requests/RequestEditor.tsx`, `requests/RequestList.tsx`, `resources/ResourceEditor.tsx`, `resources/ResourceList.tsx`, `resources/presentation.ts`.
+- Helpers: `src/hooks/use-category-names.ts`, `src/lib/admin-resources.ts`, `src/lib/admin-routing.ts`, `src/lib/login-session.ts`, `src/lib/media-label.ts`, `src/lib/syria-time.ts`.
+- Verification and notes: `package.json`, `src/lib/admin-routing.test.ts`, `src/lib/product-management.integration.test.mjs`, `src/lib/syria-time.test.ts`, `ADMIN_WRAP_UP.md`.
+
+## Product forms, navigation and pagination · 2026-12-29
+
+Local working tree on `main` at `64ca3fa`. The deployed Backend reported `9fd944caf246eb821b17c4eaea9adc3ad96c18fa`. OpenAPI 1.0.0 and the Postman create examples require an ASCII slug for products, categories, brands, use-case tags and services. Product creation omits the server-generated SKU. Each new draft has a stable UUID suffix for its slug. Existing records keep their published links when renamed. The Backend still requires both language names for categories, tags and services.
+
+Localized product names identify rows, offer selections, tag links and historical request displays. Product names and pencil icons are native links. Clicking a non-interactive part of a row opens the same route. The source list URL survives the round trip. Management lists request ten items per page for products, categories, brands, tags, requests, offers, banners, services and media. Reference selectors retain independent pagination.
+
+An authenticated local browser displayed ten of 27 products. Enter on a product name opened its editor and Back to list restored page two. Filtering by Used cleared the page parameter. Clicking a price cell in Arabic opened the corresponding product. The fixed header stayed at viewport coordinate zero while the document scrolled on a desktop product editor (1366 px), tablet service editor (768 px) and mobile settings editor (390 px). The sidebar or compact navigation stayed below it. The sampled pages showed zero horizontal document overflow and no console warnings or errors in the final browser run.
+
+Verification passed with 181 tests, TypeScript, ESLint, a 30-route production build and zero npm audit findings. The original bytes of `next-env.d.ts` were restored after the build. Create and update payloads were checked with isolated fixtures.
+
+Files changed in this batch:
+
+- Shell and controls: `src/app/globals.css`, `src/components/DashboardShell.tsx`, `src/components/admin/CategoryRelationshipPicker.tsx`, `ProductTagPicker.tsx`, `ReadyMediaPicker.tsx` and `PublicOffers.tsx` in that components directory.
+- Under `src/features/`: `products/ProductEditor.tsx`, `products/ProductList.tsx`, `products/ProductReferences.tsx`, `resources/ResourceEditor.tsx`, `resources/ResourceList.tsx`, `resources/presentation.ts`, `requests/RequestEditor.tsx`, `requests/RequestList.tsx`, `media/MediaList.tsx`.
+- Data and pagination: `src/hooks/use-category-names.ts`, `src/lib/creation-slug.ts`, `src/lib/admin-resources.ts`, `src/lib/admin-media.ts`, `src/lib/product-editor.ts`, `src/lib/product-list.ts`, `src/lib/product-localization.ts`, `src/lib/request-history.ts`, `src/lib/pagination.ts`.
+- Verification and notes: `src/lib/admin-integrations.test.ts`, `src/lib/product-editor.test.ts`, `src/lib/product-list.test.ts`, `src/lib/product-management.integration.test.mjs`, `src/lib/request-history.test.ts`, `ADMIN_WRAP_UP.md`.
+
+### Full-height sidebar, seven-product pages and create/edit parity — 2026-12-29
+
+Local working tree on `main` at `64ca3fa`. Reviewed the published OpenAPI 1.0.0 and Postman collection against Backend `9fd944caf246eb821b17c4eaea9adc3ad96c18fa` from `GET /api/version`.
+
+- The shared desktop sidebar is flush with the fixed header and the logical start edge. Its height is the dynamic viewport height minus the measured header. The document scrolls naturally and only a menu taller than the available space scrolls inside the sidebar. Tablet and mobile retain the collapsible menu.
+- Only `GET /api/admin/products` calls for the product list request `limit=7`. The visible range uses server pagination and the returned row count. The other management lists retain ten rows and reference pickers retain independent queries.
+- Products share bilingual names/descriptions, category, brand and price across creation and editing. Slug and SKU stay off the form. A new variant value can now be marked inactive before its first save. Initial variants are submitted together as a hidden family in one POST, with their order, per-value availability and integer-cent prices, and without IDs or images.
+- A simple product is created with one POST using server defaults. The editor explains when visibility, condition and stock can be set. The reviewed create DTO has no atomic fields for these choices, gallery, tags, merchandising, structured attributes or laptop specs. These are available on an existing product. No automatic follow-up PATCH is issued.
+- Categories share parent, READY image, names and visibility. Brands share name and visibility. Tags share names, category relationships and visibility. Offers share text, price, scheduling and flags, with product binding only at creation. Banners share type, text, READY image, destination and visibility. Services share bilingual text, flags, highlights and workflow steps. The service gallery requires an existing service. Unchecked flags on offer, banner and service creation are sent explicitly.
+- Product merchandising and all six resource forms omit manual record order on both create and edit. The Backend assigns initial record order. Unrelated edits omit it, including for records with nonzero order. Gallery cover/order, variant order, attribute order and association identities keep their existing serializers and controls.
+- Authenticated local browser checks covered the products list and product, category, offer, banner and service create/edit pages, with Arabic and English layouts at 1366×850, 768×900 and 390×844. The product list showed 7, 7, 7 and 6 of 27. Next was disabled on page four and returning from the product editor restored that page. During desktop document scrolling, the sidebar spanned from the 76 px header to the 850 px viewport bottom. No horizontal document overflow was observed on the sampled forms. Form submissions were exercised only in isolated fixtures.
+- Verification passed with 184 tests, TypeScript, ESLint, the 30-route production build, a clean dependency audit and whitespace checks. The pre-build bytes of `next-env.d.ts` were preserved. No production write, upload or deployment was performed.
+
+Files touched by this batch: `src/app/globals.css`, `src/components/DashboardShell.tsx`, `src/features/products/ProductList.tsx`, `src/features/products/ProductEditor.tsx`, `src/lib/product-list.ts`, `src/lib/product-editor.ts`, `src/lib/product-localization.ts`, `src/lib/admin-resources.ts`, `src/lib/product-list.test.ts`, `src/lib/product-editor.test.ts`, `src/lib/admin-integrations.test.ts`, `src/lib/product-management.integration.test.mjs` and `ADMIN_WRAP_UP.md`.
+
+### Product editor, specification picker and shared controls — 2026-12-29
+
+Local acceptance on `main` at `64ca3fa` with the accumulated working tree. The published version endpoint returned `9fd944caf246eb821b17c4eaea9adc3ad96c18fa`. The reviewed public OpenAPI 1.0.0 and Postman collection describe the product and attribute endpoints. A separate local Backend handoff file was unavailable.
+
+- Product and resource lists, requests, media and nested pickers share a localized pagination control with mirrored chevrons. Product page size remains seven. Other management list sizes and URL parameters retain their existing behavior.
+- A shared select uses Headless UI 2.2.10 for accessible short listboxes and searchable long lists. The anchored panels use the available viewport height and preserve stable option values. Native selects render before hydration. Filtering within a dropdown never sends a product mutation.
+- Creation and editing share the basic information, product options and product specifications components. Optional English fields display the value returned by the Admin read. Untouched text is omitted, including when it equals Arabic fallback text. Deleting the displayed English name or description sends a versioned PATCH with null for that field. Availability and visibility remain independent.
+- The specification picker reads `GET /api/admin/attributes?page=…&limit=50` on demand. Searches cover all returned pages, including nullable English labels. Existing pairs use IDs. Explicit text entry allows missing records to be created, subject to the Backend's duplicate and translation checks. The editor never writes standalone definition updates. Reordering or removing an association uses the versioned replacement list. Editing one of the four device fields sends only its changed key in `laptopSpecs`.
+- Exact name aliases such as RAM and Memory group overlapping device and shared values in one row with separately accessible stored values. The Admin can clear either independently. There is no global reorder across storage types. Undocumented `extraSpecs` are omitted from writes.
+- Create-time specification drafts stay in form memory when saving is blocked. `POST /api/admin/products` has no atomic specification inputs. A failed attempt with drafted attributes or device values sends zero mutations, including for a variant family. Refreshing or discarding the page can still discard a draft. Production write guards, gallery references and atomic hidden variant creation were retained.
+
+Authenticated local browser evidence included product creation, editing an existing variant family, the category and brand pickers, offer product search, banner type and request status. An English category search for “Laptops” narrowed the list to three choices. Keyboard selection chose a real category. Enter opened the short banner list, Escape returned focus to its trigger, and Space, ArrowDown and Enter changed the request list filter to New. The Arabic mobile offer list stayed within the viewport and scrolled internally. Arabic draft specification text survived a language change. Desktop, tablet and mobile checks used 1366×850, 768×900 and 390×844. The sampled tablet and mobile layouts had no horizontal document overflow. The final browser tab recorded no console warnings or errors. One navigation from the offer screen timed out in automation. The banner check was completed in a fresh isolated tab. No live save or upload was used.
+
+Final verification passed with **190 tests**, TypeScript, ESLint, all 30 application routes in the production build, zero npm audit findings and `git diff --check`. The original `next-env.d.ts` bytes were preserved.
+
+**تسليم للـBackend**
+
+> نحتاج دعم حفظ `attributeConfiguration` وحقول `laptopSpecs` ضمن معاملة `POST /api/admin/products` نفسها، للمنتج البسيط ولعائلة الخيارات المخفية. يرجى توثيق التحقق من القيم، وسياسة `createMissing`، وإرجاع الارتباطات بمعرّفاتها بعد الإنشاء. ونحتاج مخطط قراءة وكتابة إدارياً لـ`extraSpecs` يحدّد شكل القيم، وطريقة المسح، ودلالة الإغفال، وحماية التعارض مع البيانات القديمة. حتى نشر العقد، تبقى المواصفات المسوّدة محلياً خارج طلب الإنشاء.
+
+Files touched in this batch:
+
+- Shared controls and styles: `src/components/AdminSelect.tsx`, `src/components/PaginationControls.tsx`, `src/components/DashboardShell.tsx`, `src/app/globals.css`, `package.json`, `package-lock.json`.
+- Pickers and gallery: `src/components/admin/ProductAttributesEditor.tsx`, `src/components/admin/CategoryRelationshipPicker.tsx`, `src/components/admin/ProductTagPicker.tsx`, `src/components/admin/ReadyMediaPicker.tsx`, `src/components/admin/GalleryEditor.tsx`.
+- Screens: `src/features/products/ProductEditor.tsx`, `src/features/products/ProductList.tsx`, `src/features/resources/ResourceEditor.tsx`, `src/features/resources/ResourceList.tsx`, `src/features/resources/presentation.ts`, `src/features/requests/RequestEditor.tsx`, `src/features/requests/RequestList.tsx`, `src/features/media/MediaList.tsx`, `src/features/media/MediaUpload.tsx`, `src/features/settings/Settings.tsx`.
+- Product data and tests: `src/lib/product-specifications.ts`, `src/lib/product-editor.ts`, `src/lib/product-localization.ts`, `src/lib/attribute-references.test.ts`, `src/lib/attribute-references.integration.test.mjs`, `src/lib/product-attributes.test.ts`, `src/lib/product-editor.test.ts`, `src/lib/product-localization.test.ts`, `src/lib/product-management.integration.test.mjs` and `ADMIN_WRAP_UP.md`.

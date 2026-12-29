@@ -2,7 +2,7 @@ import { ProductEditorError, ProductSaveError, productErrorMessage } from './pro
 import type { Language, StockStatus } from '../types/api.ts';
 
 const stockLabels: Record<StockStatus, Record<Language, string>> = {
-  IN_STOCK: { ar: 'متوفر', en: 'In stock' }, ON_REQUEST: { ar: 'حسب الطلب', en: 'On request' }, OUT_OF_STOCK: { ar: 'غير متوفر', en: 'Out of stock' },
+  IN_STOCK: { ar: 'متوفر', en: 'In stock' }, ON_REQUEST: { ar: 'متاح عند الطلب', en: 'On request' }, OUT_OF_STOCK: { ar: 'غير متوفر', en: 'Out of stock' },
 };
 export function stockLabel(status: StockStatus, lang: Language): string { return stockLabels[status]?.[lang] ?? status; }
 
@@ -10,25 +10,25 @@ const codes: Record<string, string> = {
   VALIDATION_ERROR: 'رفضت الواجهة بعض بيانات المنتج. تحقق من الحقول المطلوبة والأسعار والمراجع.',
   INVALID_VARIANT: 'رفضت الواجهة قيم الخيارات أو معرّفاتها. حدّث المنتج وتحقق من التكرار.',
   INVALID_VARIANT_IMAGE: 'صورة الخيار لم تعد تابعة للمنتج. حدّث المنتج واختر صورة أخرى.',
-  INVALID_ATTRIBUTE: 'رفضت الواجهة المواصفات. حدّث المنتج وراجع الخطأ قبل إعادة المحاولة.',
+  INVALID_ATTRIBUTE: 'تعذّر حفظ المواصفات. تحقق من تكرار الاسم ومن توافق الترجمة مع المواصفة الموجودة.',
   INVALID_TAG: 'اختر وسوم استخدام فعّالة وراجع الارتباطات المحددة.',
   INVALID_REFERENCE: 'الفئة أو العلامة مفقودة أو غير فعّالة. حدّث القائمة واختر مرجعاً فعّالاً.',
   PRODUCT_OFFER_PRICE_CONFLICT: 'يجب أن يكون سعر المنتج أعلى من سعر عرضه المفعّل.',
   GALLERY_VARIANT_CONFLICT: 'هذه الصورة مستخدمة لخيار. عدّل صورة الخيار قبل إزالتها من المعرض.',
-  PRODUCT_CONFLICT: 'تغيّر المنتج أو أن SKU أو الرابط مستخدم مسبقاً. حدّث البيانات قبل إعادة المحاولة.',
-  VARIANT_DISABLE_CONFLICT: 'أرشف جميع الخيارات الفعّالة قبل تعطيل المحور.',
+  PRODUCT_CONFLICT: 'تغيّر المنتج أو تتعارض بياناته مع سجل موجود. حدّث البيانات قبل إعادة المحاولة.',
+  VARIANT_DISABLE_CONFLICT: 'أرشف الخيارات الفعّالة قبل إيقاف خيارات المنتج.',
   VARIANT_OFFER_CONFLICT: 'عطّل عرض المنتج قبل تفعيل الخيارات.',
   VARIANT_PUBLIC_RELEASE_REQUIRED: 'يجب إبقاء المنتج ذا الخيارات مخفياً حتى إتاحة النشر.',
 };
-const fields: Record<string, string> = { 'Arabic name': 'الاسم بالعربية', 'English name': 'الاسم بالإنجليزية', 'Arabic description': 'الوصف بالعربية', 'English description': 'الوصف بالإنجليزية', Slug: 'الرابط', SKU: 'SKU', Category: 'الفئة', Brand: 'العلامة التجارية', 'Variant value': 'قيمة الخيار', 'Variant axis name': 'اسم محور الخيارات', 'Arabic attribute name': 'تعريف المواصفة بالعربية', 'English attribute name': 'تعريف المواصفة بالإنجليزية', 'Arabic attribute value': 'قيمة المواصفة بالعربية', 'English attribute value': 'قيمة المواصفة بالإنجليزية' };
+const fields: Record<string, string> = { 'Arabic name': 'الاسم بالعربية', 'English name': 'الاسم بالإنجليزية', 'Arabic description': 'الوصف بالعربية', 'English description': 'الوصف بالإنجليزية', Category: 'الفئة', Brand: 'العلامة التجارية', 'Variant value': 'قيمة الخيار', 'Variant axis name': 'اسم الخيار', 'Arabic attribute name': 'تعريف المواصفة بالعربية', 'English attribute name': 'تعريف المواصفة بالإنجليزية', 'Arabic attribute value': 'قيمة المواصفة بالعربية', 'English attribute value': 'قيمة المواصفة بالإنجليزية' };
 const messages: Record<string, string> = {
+  'This specification already has a device field. Edit or clear the existing value first.': 'لهذه المواصفة قيمة في حقول الجهاز. عدّل القيمة الموجودة أو أفرغها أولاً.',
+  'Specifications can only be saved on an existing product. Your draft is still here.': 'يمكن حفظ المواصفات بعد إنشاء المنتج فقط. مسودتك ما زالت موجودة.',
   'Enter a USD amount with at most two decimal places.': 'أدخل سعراً بالدولار بمنزلتين عشريتين كحد أقصى.',
   'USD amount must be at most 1,000,000.00.': 'الحد الأقصى للسعر هو 1,000,000.00 دولار.',
   'Invalid stored USD cents.': 'السعر المحفوظ بالدولار غير صالح.',
   'Slug must use lowercase letters, numbers, and single hyphens.': 'يجب أن يتضمن الرابط أحرفاً إنجليزية صغيرة وأرقاماً وشرطات مفردة فقط.',
-  'SKU must start with a letter or number and use only letters, numbers, hyphens, or underscores.': 'يجب أن يبدأ SKU بحرف أو رقم وأن يتضمن أحرفاً وأرقاماً وشرطات فقط.',
   'Select a category and brand.': 'اختر فئة وعلامة تجارية.',
-  'An existing SKU cannot be cleared. Leave its value unchanged or enter a valid replacement.': 'لا يمكن مسح SKU الحالي. اتركه كما هو أو أدخل بديلاً صالحاً.',
   'A product can have at most 100 variant values.': 'يمكن إضافة 100 قيمة خيار كحد أقصى.',
   'New variant products must be created hidden.': 'يجب إنشاء المنتج ذي الخيارات مخفياً أولاً.',
   'An enabled axis needs at least one active value.': 'يحتاج المحور المفعّل إلى قيمة فعّالة واحدة على الأقل.',
@@ -64,12 +64,14 @@ const messages: Record<string, string> = {
   'Enter at least one laptop specification.': 'أدخل مواصفة حاسوب واحدة على الأقل.',
   'Atomic variant creation could not be verified for the configured API. Retry when its published contract is available.': 'تعذّر التحقق من دعم إنشاء الخيارات دفعة واحدة في API المتصل. أعد المحاولة عند إتاحة العقد المنشور.',
   'Initial variants cannot include IDs or images.': 'لا يمكن تضمين معرّفات أو صور للخيارات عند الإنشاء.',
+  'Visibility, condition and product stock can only be changed after creation.': 'يمكن تغيير الظهور والحالة وتوفر المنتج بعد إنشائه.',
   'Initial variant creation cannot set the product condition. Change it after creation.': 'لا يمكن تحديد حالة المنتج عند إنشائه بخيارات. عدّلها بعد الإنشاء.',
 };
 
 export function localizedProductError(error: unknown, lang: Language): string {
   const save = error instanceof ProductSaveError ? error : undefined;
   const reason = save ? save.reason : error;
+  if (reason instanceof Error && reason.message === 'Attribute editing is unavailable until the configured API deployment is verified to preserve existing extraSpecs.') return lang === 'ar' ? 'تعذّر حفظ المواصفات بأمان. احتفظ بالمسودة وأعد المحاولة لاحقاً.' : 'Specifications could not be saved safely. Keep your draft and try again later.';
   if (lang === 'en') return `${save?.created ? 'Product created, but remaining changes were not saved. ' : ''}${productErrorMessage(reason)}`;
   const details = reason instanceof Error ? reason as Error & { code?: string; requestId?: string } : undefined;
   let message = details?.code ? codes[details.code] : undefined;

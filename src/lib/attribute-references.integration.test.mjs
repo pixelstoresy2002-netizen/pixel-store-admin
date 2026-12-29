@@ -38,8 +38,8 @@ test('read-only references offer retry and pagination without modifying the draf
   });
   let renderer;
   await act(async () => { renderer = TestRenderer.create(React.createElement(Editor, { lang: 'en', draft: {}, onChange: () => changes++ })); });
-  await act(async () => { button(renderer, 'Browse canonical attributes').props.onClick(); await wait(); });
-  const toggle = button(renderer, 'Hide canonical attributes');
+  await act(async () => { button(renderer, 'Add specification').props.onClick(); await wait(); });
+  const toggle = button(renderer, 'Close picker');
   assert.equal(toggle.props['aria-expanded'], true);
   assert.ok(renderer.root.findAllByProps({ id: toggle.props['aria-controls'] }).length);
   await act(async () => { await wait(); });
@@ -47,9 +47,9 @@ test('read-only references offer retry and pagination without modifying the draf
   await act(async () => { button(renderer, 'Retry').props.onClick(); await wait(); });
   await act(async () => { await wait(); });
   assert.ok(renderer.root.findAllByType('li').length);
-  await act(async () => { button(renderer, 'Next').props.onClick(); await wait(); });
+  await act(async () => { renderer.root.findByProps({ 'aria-label': 'Next page' }).props.onClick(); await wait(); });
   await act(async () => { await wait(); });
-  assert.ok(renderer.root.findAllByType('p').some((node) => node.children.includes('No attribute pairs on this page.')));
+  assert.ok(renderer.root.findAllByType('p').some((node) => node.children.includes('No matching specifications.')));
   assert.equal(changes, 0);
   assert.deepEqual(calls.map((call) => call.method), [undefined, undefined, undefined]);
   assert.match(calls[2].url, /page=2&limit=50$/);
@@ -65,29 +65,29 @@ test('editable draft supports canonical selection, explicit text creation, order
   function Harness({ lang }) { const [draft, setDraft] = React.useState(() => draftFromProduct(product)); latest = draft; return React.createElement(Editor, { product, draft, lang, onChange: setDraft }); }
   let renderer;
   await act(async () => { renderer = TestRenderer.create(React.createElement(Harness, { lang: 'en' })); });
-  await act(async () => { button(renderer, 'Browse canonical attributes').props.onClick(); await wait(); });
+  await act(async () => { button(renderer, 'Add specification').props.onClick(); await wait(); });
   await act(async () => { await wait(); });
-  await act(async () => { button(renderer, 'Enter a value by text').props.onClick(); });
+  await act(async () => { button(renderer, 'Change value').props.onClick(); });
   assert.equal(latest.attributes[0].valueId, undefined);
   assert.equal(latest.attributes[0].id, product.attributes[0].id);
-  assert.ok(renderer.root.findByProps({ 'aria-label': 'Arabic definition 1' }).props.readOnly);
+  assert.ok(renderer.root.findByProps({ 'aria-label': 'Arabic specification name 1' }).props.readOnly);
   await act(async () => { renderer.root.findByProps({ 'aria-label': 'Remove 1' }).props.onClick(); });
-  await act(async () => { button(renderer, 'Add existing pair').props.onClick(); });
+  await act(async () => { button(renderer, 'Add').props.onClick(); });
   assert.equal(latest.attributes[0].id, product.attributes[0].id);
   assert.equal(latest.attributes[0].definitionId, reference.definitionId);
-  assert.equal(button(renderer, 'Selected').props.disabled, true);
-  await act(async () => { button(renderer, 'Use this value').props.onClick(); });
+  assert.equal(button(renderer, 'Added'), undefined);
+  assert.ok(renderer.root.findAllByType('span').some(node => node.children.includes('Added')));
+  await act(async () => { button(renderer, 'Change').props.onClick(); });
   assert.equal(latest.attributes[0].valueId, alternate.valueId);
   assert.equal(latest.attributes.length, 1);
-  await act(async () => { button(renderer, 'Add text-based attribute').props.onClick(); });
+  await act(async () => { button(renderer, 'Enter a new specification').props.onClick(); });
   const labels = renderer.root.findAllByType('label');
-  const arabicName = labels.find((node) => node.children.includes('Arabic definition')).findByType('input');
+  const arabicName = labels.find((node) => node.children.includes('Arabic specification name')).findByType('input');
   const arabicValue = labels.find((node) => node.children.includes('Arabic value')).findByType('input');
   await act(async () => { arabicName.props.onChange({ target: { value: 'الذاكرة' } }); });
   await act(async () => { arabicValue.props.onChange({ target: { value: '16 GB' } }); });
-  const checkbox = renderer.root.findAllByType('input').find((node) => node.props.type === 'checkbox');
-  await act(async () => { checkbox.props.onChange({ target: { checked: true } }); });
   assert.equal(latest.attributeCreateMissing, true);
+  assert.ok(!renderer.root.findAllByType('input').some(node => node.props.type === 'checkbox'));
   await act(async () => { renderer.root.findAllByType('button').find((node) => node.props['aria-label'] === 'Move up 2').props.onClick(); });
   assert.equal(latest.attributes[0].nameAr, 'الذاكرة');
   await act(async () => { renderer.update(React.createElement(Harness, { lang: 'ar' })); });
@@ -95,4 +95,28 @@ test('editable draft supports canonical selection, explicit text creation, order
   await act(async () => { renderer.root.findAllByType('button').find((node) => node.props['aria-label'] === 'إزالة 2').props.onClick(); });
   assert.equal(latest.attributes.length, 1);
   await act(async () => { renderer.unmount(); });
+});
+
+test('one specification row groups overlapping device values and preserves both until explicitly edited', async () => {
+  const item = { attributes: [{ id:'550e8400-e29b-41d4-a716-446655440011', definitionId:'550e8400-e29b-41d4-a716-446655440012', valueId:'550e8400-e29b-41d4-a716-446655440013', sortOrder:0,
+    name:{ar:'الذاكرة',en:'Memory'}, value:{ar:'16 GB',en:null} }],
+    laptopSpecs:{ processor:null, memory:'32 GB', storage:null, display:null } };
+  const initial = { attributes:[{key:'a',id:'550e8400-e29b-41d4-a716-446655440011',definitionId:'550e8400-e29b-41d4-a716-446655440012',valueId:'550e8400-e29b-41d4-a716-446655440013',nameAr:'الذاكرة',nameEn:'Memory',valueAr:'16 GB',valueEn:''}], laptopSpecs:item.laptopSpecs };
+  let draft = initial;
+  function Harness() {
+    const [value, setValue] = React.useState(initial);
+    draft = value;
+    return React.createElement(Editor, {lang:'en',product:item,draft:value,onChange:setValue});
+  }
+  let renderer;
+  try {
+    await act(async () => { renderer = TestRenderer.create(React.createElement(Harness)); });
+    const rows = renderer.root.findAllByType('li');
+    assert.equal(rows.length, 1);
+    const alternate = rows[0].findByType('details').findByType('input');
+    assert.equal(alternate.props.value, '32 GB');
+    await act(async () => alternate.props.onChange({ target:{value:''} }));
+    assert.equal(draft.laptopSpecs.memory, null);
+    assert.deepEqual(draft.attributes, initial.attributes);
+  } finally { if (renderer) await act(async () => renderer.unmount()); }
 });

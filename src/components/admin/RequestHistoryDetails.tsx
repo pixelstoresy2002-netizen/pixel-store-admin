@@ -14,7 +14,6 @@ export default function RequestHistoryDetails({ item, lang }: { item: AdminCusto
     {history.variant && <div className="mb-3 border-b border-slate-200 pb-3">
       <p className="text-xs font-semibold text-slate-500">{t.selection}</p>
       <p className="mt-1 font-semibold">{history.variant.axisName}: {history.variant.value}</p>
-      <p className="mt-1 text-xs text-slate-500">{t.variantId}: <span dir="ltr" className="inline-block break-all font-mono">{history.variant.id}</span></p>
     </div>}
     <dl className="grid gap-2 sm:grid-cols-3">
       {history.usdPrice && <div><dt className="text-xs text-slate-500">{t.usd}</dt><dd className="font-semibold">{history.usdPrice}</dd></div>}

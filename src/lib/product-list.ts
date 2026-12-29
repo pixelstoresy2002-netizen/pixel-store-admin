@@ -27,7 +27,7 @@ export function hasProductFilters(filters: ProductListFilters): boolean {
 }
 
 export function productListQuery(filters: ProductListFilters, page: number): string {
-  return queryString({ includeReferences: true, page, limit: 20, q: filters.search.trim() || undefined,
+  return queryString({ includeReferences: true, page, limit: 7, q: filters.search.trim() || undefined,
     categoryId: filters.categoryId || undefined, brandId: filters.brandId || undefined,
     condition: filters.condition || undefined, active: filters.active === '' ? undefined : filters.active === 'true',
     sort: filters.sort, order: filters.order });

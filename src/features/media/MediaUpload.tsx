@@ -56,8 +56,8 @@ function uploadMessage(error: unknown, lang: Language) {
       'The file signature does not match its image type.',
     ],
     'API version is not verified': [
-      'تعذّر التحقق من إصدار API. أعد المحاولة.',
-      'Could not verify the API release. Try again.',
+      'تعذّر بدء الرفع بأمان. أعد المحاولة لاحقاً.',
+      'The upload could not start safely. Try again later.',
     ],
   };
   const code = error instanceof ApiError ? error.code : typeof error === 'string' ? error : undefined;

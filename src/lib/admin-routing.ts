@@ -21,7 +21,10 @@ export function safeDestination(value: string | null, fallback = '/') {
 }
 
 export function listDestination(base: string, from: string | null) {
-  return safeDestination(from, base).split('?')[0] === base ? safeDestination(from, base) : base;
+  const destination = safeDestination(from, base);
+  const path = destination.split('?')[0];
+  const tagContext = path === '/taxonomy/use-case-tags' || new RegExp('^/taxonomy/use-case-tags/' + idPattern + '/edit$', 'i').test(path);
+  return path === base || (base === '/products' && tagContext) ? destination : base;
 }
 
 export function sectionActive(path: string, base: string) {

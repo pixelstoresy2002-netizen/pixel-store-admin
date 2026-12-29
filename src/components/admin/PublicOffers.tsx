@@ -1,4 +1,5 @@
 'use client';
+import { displayDate } from '@/lib/syria-time';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchPublicOffers, formatPublicOfferUsd, publicOffersError } from '@/lib/public-offers';
@@ -22,7 +23,7 @@ export default function PublicOffers({ lang }: { lang: Language }) {
     finally { if (request === sequence.current && !signal?.aborted) setLoading(false); }
   }, []);
   useEffect(() => { const counter = sequence; const controller = new AbortController(); const timer = window.setTimeout(() => void load(controller.signal), 0); return () => { window.clearTimeout(timer); controller.abort(); counter.current++; }; }, [load]);
-  const date = (value: string) => new Intl.DateTimeFormat(lang === 'ar' ? 'ar' : 'en-US', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
+  const date = (value: string) => displayDate(value, lang);
   return <section dir={lang === 'ar' ? 'rtl' : 'ltr'} className="space-y-4 text-start">
     <h1 className="text-2xl font-black">{t.title}</h1>
     <p role="note" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{t.note}</p>
@@ -31,7 +32,7 @@ export default function PublicOffers({ lang }: { lang: Language }) {
       <p className="mt-1 break-words text-sm text-slate-600">{t.product}: <span dir="auto">{offer.product.name[lang] || offer.product.name[lang === 'ar' ? 'en' : 'ar'] || '—'}</span></p>
       {offer.description.ar && <p className="mt-3 whitespace-pre-wrap break-words text-sm"><span className="font-semibold">{t.descriptionAr}: </span><span lang="ar" dir="rtl">{offer.description.ar}</span></p>}
       {offer.description.en && <p className="mt-2 whitespace-pre-wrap break-words text-sm"><span className="font-semibold">{t.descriptionEn}: </span><span lang="en" dir="ltr">{offer.description.en}</span></p>}
-      <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2"><div><dt className="text-xs text-slate-500">{t.original}</dt><dd>{formatPublicOfferUsd(offer.basePriceUsdCents, lang)}</dd></div><div><dt className="text-xs text-slate-500">{t.discounted}</dt><dd className="font-bold">{formatPublicOfferUsd(offer.priceUsdCents, lang)}</dd></div><div><dt className="text-xs text-slate-500">{t.savings}</dt><dd>{formatPublicOfferUsd(offer.savingsUsdCents, lang)}</dd></div><div><dt className="text-xs text-slate-500">{t.starts}</dt><dd>{date(offer.startsAt)}</dd></div><div><dt className="text-xs text-slate-500">{t.ends}</dt><dd>{date(offer.endsAt)}</dd></div><div><dt className="text-xs text-slate-500">SKU</dt><dd dir="ltr" className="break-all text-start">{offer.product.sku}</dd></div><div><dt className="text-xs text-slate-500">{t.slug}</dt><dd dir="ltr" className="break-all text-start">{offer.product.slug}</dd></div><div><dt className="text-xs text-slate-500">{t.productId}</dt><dd dir="ltr" className="break-all text-start">{offer.product.id}</dd></div></dl>
+      <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2"><div><dt className="text-xs text-slate-500">{t.original}</dt><dd>{formatPublicOfferUsd(offer.basePriceUsdCents, lang)}</dd></div><div><dt className="text-xs text-slate-500">{t.discounted}</dt><dd className="font-bold">{formatPublicOfferUsd(offer.priceUsdCents, lang)}</dd></div><div><dt className="text-xs text-slate-500">{t.savings}</dt><dd>{formatPublicOfferUsd(offer.savingsUsdCents, lang)}</dd></div><div><dt className="text-xs text-slate-500">{t.starts}</dt><dd>{date(offer.startsAt)}</dd></div><div><dt className="text-xs text-slate-500">{t.ends}</dt><dd>{date(offer.endsAt)}</dd></div><div><dt className="text-xs text-slate-500">{t.slug}</dt><dd dir="ltr" className="break-all text-start">{offer.product.slug}</dd></div></dl>
     </article>)}</div>}
   </section>;
 }

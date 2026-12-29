@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useMemo, useState, useRef, Suspense, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState, useRef, Suspense, type ReactNode } from 'react';
 import { Boxes, FileText, LayoutDashboard, LogOut, Menu, Settings, Tags, Wrench } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { authClient } from '@/lib/auth-client';
+import { useLoginTransition } from '@/providers/login-transition';
 import { DashboardContext } from '@/providers/dashboard';
 import { useDraftNavigation } from '@/hooks/use-draft-navigation';
 import { sectionActive } from '@/lib/admin-routing';
@@ -25,8 +26,14 @@ const sections = [
 export default function DashboardShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const path = usePathname();
-  const [lang, setLang] = useState<Language>('ar');
-  const [ownerId, setOwnerId] = useState('');
+  const transition = useLoginTransition();
+  const [loginId] = useState(transition.userId);
+  const [lang, setLang] = useState<Language>(() => {
+    try { return loginId && localStorage.getItem('admin-language') === 'en' ? 'en' : 'ar'; }
+    catch { return 'ar'; }
+  });
+  const [ownerId, setOwnerId] = useState(loginId);
+  const clearTransition = transition.setUserId;
   const [failure, setFailure] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [logoutFailed, setLogoutFailed] = useState(false);
@@ -35,6 +42,22 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
   const [busy, setBusy] = useState(false);
   const sessionCheck = useRef<ReturnType<typeof authClient.getSession> | null>(null);
   const sessionChannel = useRef<BroadcastChannel | null>(null);
+  const header = useRef<HTMLElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const [menuPath, setMenuPath] = useState('');
+  const menuOpen = menuPath === path;
+  useLayoutEffect(() => {
+    const element = header.current;
+    if (!element) return;
+    const root = document.documentElement;
+    const measure = () => {
+      root.style.setProperty('--admin-header-height', element.getBoundingClientRect().height + 'px');
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => { observer.disconnect(); root.style.removeProperty('--admin-header-height'); };
+  }, []);
   const ar = lang === 'ar';
   const context = useMemo(() => ({ lang, ownerId, setDirty, setBusy }), [lang, ownerId]);
 
@@ -51,16 +74,20 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
     }
     async function check() {
       try {
-        sessionCheck.current ??= authClient.getSession();
-        const result = await sessionCheck.current;
+        if (loginId) {
+          clearTransition('');
+          return;
+        }
+        const result = await (sessionCheck.current ??= authClient.getSession());
         if (!current) return;
         try {
           if (localStorage.getItem('admin-language') === 'en') setLang('en');
         } catch {
           // The interface still works when browser preferences cannot be stored.
         }
-        if (result.error) setFailure(true);
-        else if (result.data?.user?.id) setOwnerId(result.data.user.id);
+        const confirmedId = result?.data?.user?.id;
+        if (result?.error) setFailure(true);
+        else if (confirmedId) setOwnerId(confirmedId);
         else login();
       } catch {
         if (current) setFailure(true);
@@ -86,37 +113,14 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
       window.removeEventListener('pageshow', restored);
       window.removeEventListener('pixel-store-admin-session-invalid', login);
     };
-  }, [router, attempt]);
+  }, [router, attempt, loginId, clearTransition]);
   useDraftNavigation(dirty, busy, ar);
-  if (!ownerId)
-    return (
-      <main className="grid min-h-screen place-items-center pixel-grid">
-        {failure ? (
-          <div role="alert">
-            {ar ? 'تعذّر التحقق من الجلسة.' : 'Could not verify session.'}{' '}
-            <button
-              onClick={() => {
-                sessionCheck.current = null;
-                setFailure(false);
-                setAttempt((x) => x + 1);
-              }}
-            >
-              {ar ? 'إعادة المحاولة' : 'Retry'}
-            </button>
-          </div>
-        ) : ar ? (
-          'جارٍ التحقق من الجلسة…'
-        ) : (
-          'Checking session…'
-        )}
-      </main>
-    );
   return (
-    <div dir={lang === 'ar' ? 'rtl' : 'ltr'} className="min-h-screen bg-[#eceaf2] text-[#111318]">
-      <header className="flex items-center justify-between gap-4 border-b-4 border-[#111318] bg-white px-5 py-4">
+    <div dir={lang === 'ar' ? 'rtl' : 'ltr'} className="admin-shell min-h-screen bg-[#eceaf2] text-[#111318]">
+      <header ref={header} className="admin-header flex items-center justify-between gap-4 border-b-4 border-[#111318] bg-white px-5 py-4">
         <div>
           <p className="font-black tracking-[.2em] text-[#8e4deb]">PIXEL STORE</p>
-          <p className="text-xs font-bold text-slate-500">ADMIN · {ar ? 'واجهة API مباشرة' : 'Live API'}</p>
+          <p className="text-xs font-bold text-slate-500">{ar ? 'لوحة الإدارة' : 'Store administration'}</p>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -134,7 +138,7 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
             {lang === 'ar' ? 'EN' : 'ع'}
           </button>
           <button
-            disabled={dirty || busy || signingOut}
+            disabled={!ownerId || dirty || busy || signingOut}
             onClick={async () => {
               setSigningOut(true);
               setLogoutFailed(false);
@@ -157,17 +161,19 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
           </button>
         </div>
       </header>
-      {logoutFailed && (
-        <p role="alert" className="p-3 text-rose-800">
-          {ar ? 'تعذّر تسجيل الخروج. أعد المحاولة.' : 'Could not sign out. Try again.'}
-        </p>
-      )}
-      <div className="mx-auto grid max-w-7xl gap-5 p-5 lg:grid-cols-[220px_1fr]">
-        <aside className="rounded-xl bg-[#111318] p-3 text-white">
-          <nav className="grid gap-1">
+      <div className="admin-columns grid lg:grid-cols-[220px_minmax(0,1fr)]">
+        <aside className="admin-sidebar bg-[#111318] px-3 text-white" onKeyDown={event => {
+          if (event.key === 'Escape' && menuOpen) { setMenuPath(''); menuButton.current?.focus(); }
+        }}>
+          {ownerId && <button ref={menuButton} type="button" className="flex items-center gap-2 font-bold lg:hidden"
+            aria-expanded={menuOpen} aria-controls="admin-navigation" onClick={() => setMenuPath(menuOpen ? '' : path)}>
+            <Menu aria-hidden="true" className="size-5" />{ar ? 'القائمة' : 'Menu'}
+          </button>}
+          {ownerId && <nav id="admin-navigation" className={`admin-navigation ${menuOpen ? 'grid' : 'hidden'} gap-1 lg:grid`}>
             {sections.map(([href, arabic, english, Icon]) => (
               <Link
                 key={href}
+                onClick={() => setMenuPath('')}
                 href={href}
                 prefetch={false}
                 aria-current={sectionActive(path, href) ? 'page' : undefined}
@@ -177,14 +183,25 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
                 {ar ? arabic : english}
               </Link>
             ))}
-          </nav>
+          </nav>}
         </aside>
-        <main className="min-w-0 rounded-2xl bg-[#f8f7fa] p-4 shadow-sm sm:p-7">
-          <DashboardContext.Provider value={context}>
+        <main className="m-3 min-w-0 self-start rounded-2xl lg:m-5 bg-[#f8f7fa] p-4 shadow-sm sm:p-7">
+          {logoutFailed && (
+            <p role="alert" className="p-3 text-rose-800">
+              {ar ? 'تعذّر تسجيل الخروج. أعد المحاولة.' : 'Could not sign out. Try again.'}
+            </p>
+          )}
+          {!ownerId ? failure ? (
+            <div role="alert">{ar ? 'تعذّر التحقق من الجلسة.' : 'Could not verify session.'}{' '}
+              <button className="underline" onClick={() => { sessionCheck.current = null; setFailure(false); setAttempt(x => x + 1); }}>
+                {ar ? 'إعادة المحاولة' : 'Retry'}
+              </button>
+            </div>
+          ) : <p role="status" className="text-sm text-slate-500">{ar ? 'جارٍ التحميل…' : 'Loading…'}</p> : <DashboardContext.Provider value={context}>
             <Suspense fallback={<p role="status">{ar ? 'جارٍ التحميل…' : 'Loading…'}</p>}>
               {children}
             </Suspense>
-          </DashboardContext.Provider>
+          </DashboardContext.Provider>}
         </main>
       </div>
     </div>

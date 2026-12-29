@@ -1,7 +1,9 @@
 'use client';
 
+import PaginationControls from '@/components/PaginationControls';
 import { useEffect, useId, useState } from 'react';
 import { fetchResource, type ResourceList } from '@/lib/admin-resources';
+import { useCategoryNames } from '@/hooks/use-category-names';
 import { ApiError } from '@/lib/api';
 import type { Language } from '@/types/api';
 
@@ -27,7 +29,7 @@ export default function CategoryRelationshipPicker({ lang, multiple, selected, c
     if (!open) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void fetchResource('categories', page, controller.signal, { q: query.trim(), status: 'true', bannerKind: '' })
+      void fetchResource('categories', page, controller.signal, { q: query.trim(), status: 'true', bannerKind: '' }, 20)
         .then((data) => { if (!controller.signal.aborted) setResult({ data }); })
         .catch((error: unknown) => { if (!controller.signal.aborted) setResult({ error }); });
     }, 180);
@@ -36,12 +38,13 @@ export default function CategoryRelationshipPicker({ lang, multiple, selected, c
 
   function changePage(next: number) { setResult(null); setPage(next); }
   const data = result && 'data' in result ? result.data : undefined;
+  const known = useCategoryNames(selected.filter(id => !data?.items.some(item => item.id === id)));
   const choices = data?.items.filter((item) => item.isActive === true && (!categoryId || (item.id !== categoryId && item.parentId !== categoryId)));
   return <fieldset className="min-w-0 space-y-2 text-sm">
     <legend className="font-semibold">{label}</legend>
     {selected.length ? <ul>{selected.map((id) => {
-      const row = data?.items.find((item) => item.id === id);
-      const name = row ? String(row[ar ? 'nameAr' : 'nameEn']) : id;
+      const row = data?.items.find((item) => item.id === id) ?? known.get(id);
+      const name = String(row?.[ar ? 'nameAr' : 'nameEn'] || row?.nameAr || row?.nameEn || (known.has(id) ? (ar ? 'فئة غير متاحة' : 'Category unavailable') : (ar ? 'جارٍ تحميل اسم الفئة…' : 'Loading category name…')));
       return <li key={id} className="flex flex-wrap items-center gap-2">
         <bdi className="break-all">{name}</bdi>
         <button type="button" aria-label={`${ar ? 'إزالة' : 'Remove'} ${name}`} className="underline" onClick={() => onChange(selected.filter((value) => value !== id))}>{ar ? 'إزالة' : 'Remove'}</button>
@@ -64,14 +67,10 @@ export default function CategoryRelationshipPicker({ lang, multiple, selected, c
           return <li key={item.id}><label className="flex items-center gap-2">
             <input type={multiple ? 'checkbox' : 'radio'} name={multiple ? undefined : panelId} checked={checked} disabled={multiple && !checked && selected.length >= 100}
               onChange={() => onChange(!multiple ? [item.id] : checked ? selected.filter((id) => id !== item.id) : [...selected, item.id])} />
-            <bdi>{String(item[ar ? 'nameAr' : 'nameEn'])}</bdi><bdi className="text-xs text-slate-500">{String(item.slug)}</bdi>
+            <bdi>{String(item[ar ? 'nameAr' : 'nameEn'])}</bdi>
           </label></li>;
         })}</ul> : <p>{ar ? 'لا توجد فئات قابلة للاختيار في هذه الصفحة.' : 'No selectable categories on this page.'}</p>}
-        <div className="flex items-center gap-2">
-          <button type="button" disabled={page <= 1} onClick={() => changePage(page - 1)} className="rounded border px-2 disabled:opacity-40">{ar ? 'السابق' : 'Previous'}</button>
-          <span>{page}/{Math.max(1, result.data.pagination.totalPages)}</span>
-          <button type="button" disabled={page >= Math.min(10000, result.data.pagination.totalPages)} onClick={() => changePage(page + 1)} className="rounded border px-2 disabled:opacity-40">{ar ? 'التالي' : 'Next'}</button>
-        </div>
+        <PaginationControls page={page} totalPages={result.data.pagination.totalPages} lang={lang} onPage={changePage} />
       </>}
     </div>}
   </fieldset>;

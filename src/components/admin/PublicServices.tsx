@@ -38,7 +38,7 @@ function ServiceCard({ service, lang }: { service: PublicService; lang: Language
     <div id={panelId} hidden={!open} className="mt-4 space-y-3">
       {loading ? <p role="status" className="text-sm text-slate-500">{t.detailLoading}</p> : error ? <div role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{publicServicesError(error, lang)} <button type="button" onClick={() => void load()} className="font-bold underline">{t.retry}</button></div> : detail && <>
         {serviceText(detail.description, lang) && <div><h3 className="text-sm font-bold">{t.description}</h3><p dir="auto" className="mt-1 whitespace-pre-wrap break-words text-sm">{serviceText(detail.description, lang)}</p></div>}
-        <p className="break-all text-xs text-slate-500">{t.slug}: <span dir="ltr">{detail.slug}</span> · {t.id}: <span dir="ltr">{detail.id}</span></p>
+        <p className="break-all text-xs text-slate-500">{t.slug}: <span dir="ltr">{detail.slug}</span></p>
         <div><h3 className="mb-2 text-sm font-bold">{t.images}</h3>{detail.images.length ? <div className="grid gap-3 sm:grid-cols-2">{detail.images.map((image, index) => <ServiceImage key={`${index}:${image.url}`} image={image} lang={lang} />)}</div> : <p className="text-sm text-slate-500">{t.noImages}</p>}</div>
       </>}
     </div>

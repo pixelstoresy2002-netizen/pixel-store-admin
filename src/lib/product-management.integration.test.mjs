@@ -11,7 +11,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 const srcRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier === '@/lib/auth-client') return {url:'data:text/javascript,export const authClient = {getSession:()=>globalThis.routeAuth.getSession(),signOut:()=>globalThis.routeAuth.signOut()}',shortCircuit:true};
+    if (specifier === '@/lib/auth-client') return {url:'data:text/javascript,export const authClient = {signIn:{email:args=>globalThis.routeAuth.email(args)},getSession:()=>globalThis.routeAuth.getSession(),signOut:()=>globalThis.routeAuth.signOut()}',shortCircuit:true};
     if (['next/link','next/navigation'].includes(specifier)) return nextResolve(new URL('./test-support/next-router.mjs', import.meta.url).href, context);
     const candidate = specifier.startsWith('@/') ? resolve(srcRoot, specifier.slice(2)) :
       specifier.startsWith('.') && context.parentURL?.startsWith('file:') ? resolve(dirname(fileURLToPath(context.parentURL)), specifier) : null;
@@ -79,7 +79,7 @@ const version = () => response({ source: 'VERCEL_GIT_COMMIT_SHA', commit: SUPPOR
 const list = (items = [product], page = 1) => response({ data: { items, references, pagination: { page, limit: 20, total: 60, totalPages: 3 } } });
 const wait = (ms = 230) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 function deferred() { let resolvePromise; const promise = new Promise((resolveDeferred) => { resolvePromise = resolveDeferred; }); return { promise, resolve: resolvePromise }; }
-function button(root, text) { return root.findAll(node => node.type === 'button' || node.type === 'a').find((node) => node.children.join('') === text); }
+function button(root, text) { return root.findAll(node => node.type === 'button' || node.type === 'a').find((node) => node.children.join('') === text || (text === 'Edit' && node.type === 'a' && node.props.title?.startsWith('Edit '))); }
 async function mount(onSavingChange = () => {}) {
   let renderer;
   await act(async () => { renderer = TestRenderer.create(React.createElement(ProductManagement, { lang: 'en', onSavingChange })); });
@@ -91,6 +91,111 @@ async function edit(renderer) {
   const input = renderer.root.findAllByType('input').find((node) => node.props.value === 'منتج');
   await act(async () => { input.props.onChange({ target: { value: 'مسودة' } }); });
 }
+
+test('dashboard scrolls the document and exposes a keyboard-dismissible mobile navigation', async () => {
+  const css = readFileSync(resolve(srcRoot,'app/globals.css'),'utf8');
+  assert.match(css,/\.admin-header\s*\{[^}]*position: fixed/);
+  assert.match(css,/\.admin-sidebar\s*\{[^}]*position: sticky[^}]*top: var\(--admin-header-height[^}]*block-size: calc\(100dvh - var\(--admin-header-height/);
+  assert.match(css,/\.admin-navigation\s*\{[^}]*max-block-size: 100%[^}]*overflow-y: auto/);
+  assert.match(css,/@media \(width < 64rem\)[\s\S]*?\.admin-sidebar \{ block-size: auto/);
+  assert.match(css,/scroll-padding-block-start: calc\(var\(--admin-header-height/);
+  const {default:Shell}=await import('../components/DashboardShell.tsx');
+  const previousDoc=globalThis.document;
+  globalThis.document=Object.assign(new EventTarget(),{documentElement:{}});
+  globalThis.routeAuth={getSession:async()=>({data:{user:{id:product.id}}})};
+  let renderer;
+  try {
+    const value={router:{replace(){}},path:'/products',params:new URLSearchParams()};
+    await act(async()=>{renderer=TestRenderer.create(element(Navigation.Provider,{value},element(Shell,null,'Content')));});
+    const menu=renderer.root.findByProps({'aria-controls':'admin-navigation'});
+    assert.equal(menu.props['aria-expanded'],false);
+    await act(async()=>menu.props.onClick());
+    assert.equal(menu.props['aria-expanded'],true);
+    await act(async()=>renderer.root.findByType('aside').props.onKeyDown({key:'Escape'}));
+    assert.equal(menu.props['aria-expanded'],false);
+    assert.doesNotMatch(renderer.root.findByType('main').props.className,/overflow-y-|h-screen/);
+  } finally { if(renderer) await act(async()=>renderer.unmount()); globalThis.document=previousDoc; delete globalThis.routeAuth; }
+});
+
+test('product row and both native links use the same filtered editor URL and ignore independent controls', async context => {
+  const reads = [];
+  context.mock.method(globalThis,'fetch',async url=>{
+    const params=new URL(url).searchParams;
+    reads.push(Object.fromEntries(params));
+    return list([product],Number(params.get('page')));
+  });
+  const start='/products?page=2&sort=name';
+  const Screen=routed(start,parts=>parts.length===2?element(ProductList):element('p',null,'Editor'));
+  let view;
+  const oldSelection=window.getSelection;
+  window.getSelection=()=>null;
+  try {
+    await act(async()=>{ view=TestRenderer.create(element(Screen,{lang:'en'})); });
+    await act(async()=>{ await wait(); });
+    const row=view.root.findAllByType('tr').find(node=>node.props.onClick);
+    const links=row.findAllByType('a');
+    const href='/products/'+product.id+'/edit?from='+encodeURIComponent(start);
+    assert.deepEqual(links.map(link=>link.props.href),[href,href]);
+    assert.equal(links[0].findByType('bdi').children[0],'Product');
+    assert.equal(links[1].props.title,'Edit Product');
+    assert.equal(links[1].props['aria-label'],'Edit Product');
+    assert.equal(links[1].findByType('svg').props['aria-hidden'],'true');
+    for (const control of ['input','select','button','a']) {
+      await act(async()=>row.props.onClick({target:{closest:selector=>selector.split(',').includes(control)}}));
+      assert.equal(window.location.pathname,'/products');
+    }
+    await act(async()=>row.props.onClick({target:{closest:()=>null}}));
+    assert.equal(window.location.pathname+window.location.search,href);
+    assert.equal(reads[0].limit,'7');
+    assert.equal(reads[0].page,'2');
+  } finally { if(view) await act(async()=>view.unmount()); window.getSelection=oldSelection; }
+});
+
+test('27 products occupy four server pages and the final six rows retain their return URL', async context => {
+  const inventory = Array.from({ length: 27 }, (_, index) => ({ ...product, id: 'product-' + (index + 1) }));
+  context.mock.method(globalThis, 'fetch', async url => {
+    const query = new URL(url).searchParams;
+    const page = Number(query.get('page'));
+    const limit = Number(query.get('limit'));
+    assert.equal(limit, 7);
+    return response({ data: { items: inventory.slice((page - 1) * limit, page * limit), references,
+      pagination: { page, limit, total: inventory.length, totalPages: Math.ceil(inventory.length / limit) } } });
+  });
+  const renderer = await mount();
+  try {
+    for (let page = 1; page <= 4; page++) {
+      const rows = renderer.root.findAllByType('tbody')[0].findAllByType('tr');
+      assert.equal(rows.length, page === 4 ? 6 : 7);
+      const range = renderer.root.findAllByType('bdi').some(node => node.children.join('') === ((page - 1) * 7 + 1) + '–' + Math.min(27, page * 7));
+      assert.ok(range);
+      const next = renderer.root.findByProps({ 'aria-label': 'Next page' });
+      assert.equal(next.props.disabled, page === 4);
+      if (page === 4) {
+        assert.equal(new URL(rows[0].findAllByType('a')[0].props.href, window.location).searchParams.get('from'), '/products?page=4');
+      } else {
+        await act(async () => next.props.onClick());
+        await act(async () => { await wait(); });
+      }
+    }
+  } finally { await act(async () => renderer.unmount()); }
+});
+
+test('new product variants expose active state while generated identifiers and edit-only fields stay hidden', async context => {
+  context.mock.method(globalThis, 'fetch', async url => String(url).endsWith('/api/version') ? version() : list());
+  const Screen = routed('/products/new', () => element(ProductEditor));
+  let renderer;
+  try {
+    await act(async () => { renderer = TestRenderer.create(element(Screen, { lang: 'en' })); });
+    const labels = () => renderer.root.findAllByType('label');
+    const check = name => labels().find(label => label.children.includes(name)).findByType('input');
+    await act(async () => check('Enabled').props.onChange({ target: { checked: true } }));
+    await act(async () => button(renderer.root, 'Add option').props.onClick());
+    assert.equal(check('Active variant').props.checked, true);
+    await act(async () => check('Active variant').props.onChange({ target: { checked: false } }));
+    assert.equal(check('Active variant').props.checked, false);
+    assert.ok(labels().every(label => !/SKU|Slug|Sort order|Image override|Visible on storefront/.test(label.children.join(' '))));
+  } finally { if (renderer) await act(async () => renderer.unmount()); }
+});
 
 test('saving disables the form, ignores editing attempts and prevents duplicate submits', async (context) => {
   const pending = deferred(); let writes = 0; let sentPayload; const savingStates = [];
@@ -204,7 +309,7 @@ test('save refresh uses current filters, sorting and page and ignores older resp
     return list([product], Number(query.get('page')));
   });
   const renderer = await mount();
-  const search = renderer.root.findAllByType('input').find((node) => node.props.placeholder === 'Name or SKU');
+  const search = renderer.root.findAllByType('input').find((node) => node.props.placeholder === 'Product name');
   await act(async () => { search.props.onChange({ target: { value: 'pixel' } }); });
   await act(async () => { await wait(); });
   const sort = renderer.root.findAllByType('select').find((node) => node.props.value === 'updatedAt');
@@ -214,15 +319,15 @@ test('save refresh uses current filters, sorting and page and ignores older resp
   await act(async () => { next.props.onClick(); });
   await act(async () => { await wait(); });
   await edit(renderer);
-  assert.equal(renderer.root.findAllByProps({placeholder:'Name or SKU'}).length,0);
+  assert.equal(renderer.root.findAllByProps({placeholder:'Product name'}).length,0);
   await act(async () => { renderer.root.findByType('form').props.onSubmit({preventDefault(){}}); });
   await act(async () => { saving.resolve(response({ data: { item: product } })); await wait(10); });
   await act(async () => { await wait(); });
   assert.deepEqual({ q: calls.at(-1).q, sort: calls.at(-1).sort, order: calls.at(-1).order, page: calls.at(-1).page }, { q: 'pixel', sort: 'name', order: 'desc', page: '2' });
-  await act(async () => { old.resolve(list([{ ...product, id: 'old', sku: 'STALE' }])); await wait(10); });
-  assert.equal(renderer.root.findAll((node) => node.type === 'span' && node.children.includes('STALE')).length, 0);
-  assert.ok(renderer.root.findAll((node) => node.type === 'span' && node.children.includes('SKU1')).length);
-  assert.equal(renderer.root.findAllByType('input').find((node) => node.props.placeholder === 'Name or SKU').props.value, 'pixel');
+  await act(async () => { old.resolve(list([{ ...product, id: 'old', name: { en: 'Stale product', ar: 'قديم' } }])); await wait(10); });
+  assert.equal(renderer.root.findAll((node) => node.type === 'bdi' && node.children.includes('Stale product')).length, 0);
+  assert.ok(renderer.root.findAll((node) => node.type === 'bdi' && node.children.includes('Product')).length);
+  assert.equal(renderer.root.findAllByType('input').find((node) => node.props.placeholder === 'Product name').props.value, 'pixel');
   await act(async () => { renderer.unmount(); });
 });
 
@@ -233,12 +338,12 @@ test('product fields, contextual actions and form errors expose accessible relat
   ] } };
   context.mock.method(globalThis, 'fetch', async () => list([variantProduct]));
   const renderer = await mount();
-  assert.equal(button(renderer.root, 'Edit').props['aria-label'], 'Edit Product (SKU1)');
+  assert.equal(button(renderer.root, 'Edit').props['aria-label'], 'Edit Product');
   await act(async () => { button(renderer.root, 'Edit').props.onClick(); });
-  const skuLabel = renderer.root.findAllByType('label').find((node) => node.children.includes('SKU'));
-  const sku = renderer.root.findAllByType('input').find((node) => node.props.value === 'SKU1');
-  assert.equal(skuLabel.props.htmlFor, sku.props.id);
-  assert.ok(renderer.root.findAllByType('span').some((node) => node.props.id === sku.props['aria-describedby']));
+  const labels = renderer.root.findAllByType('label');
+  assert.ok(!labels.some(node => /SKU|Slug/i.test(node.children.join(' '))));
+  assert.equal(labels.find(node => node.children.includes('Arabic name *')).props.htmlFor,
+    renderer.root.findAllByType('input').find(node => node.props.value === 'منتج').props.id);
   assert.ok(renderer.root.findAllByProps({ role: 'group' }).some((node) => node.props['aria-label'] === 'Variant 2'));
   assert.ok(renderer.root.findAllByType('button').some((node) => node.props['aria-label'] === 'Move value 2 up'));
   const name = renderer.root.findAllByType('input').find((node) => node.props.value === 'منتج');
@@ -298,14 +403,15 @@ test('attribute draft remains editable and no write occurs when deployment is un
   });
   const renderer = await mount();
   await act(async () => { button(renderer.root, 'Edit').props.onClick(); });
-  await act(async () => { button(renderer.root, 'Add text-based attribute').props.onClick(); });
+  await act(async () => { button(renderer.root, 'Add specification').props.onClick(); });
+  await act(async () => { button(renderer.root, 'Enter a new specification').props.onClick(); });
   let labels = renderer.root.findAllByType('label');
-  await act(async () => { labels.find((node) => node.children.includes('Arabic definition')).findByType('input').props.onChange({ target: { value: 'الذاكرة' } }); });
+  await act(async () => { labels.find((node) => node.children.includes('Arabic specification name')).findByType('input').props.onChange({ target: { value: 'الذاكرة' } }); });
   labels = renderer.root.findAllByType('label');
   await act(async () => { labels.find((node) => node.children.includes('Arabic value')).findByType('input').props.onChange({ target: { value: '16 GB' } }); });
   await act(async () => { renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); await wait(10); });
   assert.equal(writes, 0);
-  assert.match(renderer.root.findByProps({ role: 'alert' }).children[0].children.join(''), /deployment is verified/);
+  assert.match(renderer.root.findByProps({ role: 'alert' }).children[0].children.join(''), /could not be saved safely/);
   assert.ok(renderer.root.findAllByType('input').some((node) => node.props.value === 'الذاكرة'));
   assert.ok(renderer.root.findAllByType('input').some((node) => node.props.value === '16 GB'));
   await act(async () => { renderer.unmount(); });
@@ -321,15 +427,16 @@ test('matching configured release allows one versioned attribute PATCH without v
   });
   const renderer = await mount();
   await act(async () => { button(renderer.root, 'Edit').props.onClick(); });
-  await act(async () => { button(renderer.root, 'Add text-based attribute').props.onClick(); });
+  await act(async () => { button(renderer.root, 'Add specification').props.onClick(); });
+  await act(async () => { button(renderer.root, 'Enter a new specification').props.onClick(); });
   let labels = renderer.root.findAllByType('label');
-  await act(async () => { labels.find((node) => node.children.includes('Arabic definition')).findByType('input').props.onChange({ target: { value: 'الذاكرة' } }); });
+  await act(async () => { labels.find((node) => node.children.includes('Arabic specification name')).findByType('input').props.onChange({ target: { value: 'الذاكرة' } }); });
   labels = renderer.root.findAllByType('label');
   await act(async () => { labels.find((node) => node.children.includes('Arabic value')).findByType('input').props.onChange({ target: { value: '16 GB' } }); });
   await act(async () => { renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); await wait(30); });
   const writes = calls.filter((call) => call.init?.method === 'PATCH');
   assert.equal(writes.length, 1);
-  assert.deepEqual(JSON.parse(writes[0].init.body), { id: product.id, expectedUpdatedAt: product.updatedAt, attributeConfiguration: { items: [{ nameAr: 'الذاكرة', valueAr: '16 GB', sortOrder: 0 }], createMissing: false } });
+  assert.deepEqual(JSON.parse(writes[0].init.body), { id: product.id, expectedUpdatedAt: product.updatedAt, attributeConfiguration: { items: [{ nameAr: 'الذاكرة', valueAr: '16 GB', sortOrder: 0 }], createMissing: true } });
   await act(async () => { renderer.unmount(); });
 });
 
@@ -466,7 +573,7 @@ test('analytics retry renders the latest zero snapshot in both languages after o
     await act(async () => { retry.props.onClick(); retry.props.onClick(); });
     await act(async () => { slow.resolve(response({ data: { ...data, services: { active: 9 } } })); });
     assert.deepEqual(renderer.root.findAllByType('dd').map((node) => node.children.join('')), Array(10).fill('0'));
-    assert.equal(renderer.root.findByType('time').props.dateTime, data.asOf);
+    assert.equal(renderer.root.findAllByType('time').length, 0);
     await act(async () => renderer.update(view('ar')));
     assert.equal(renderer.root.findByType('section').props.dir, 'rtl');
     assert.ok(renderer.root.findAllByType('dt').some((node) => node.children.includes('ملغى')));
@@ -544,9 +651,13 @@ test('settings validation blocks writes and a nullable edit persists across a fr
     await change('USD to SYP rate', '125');
     await save();
     assert.deepEqual(writes, [{ id: product.id, expectedUpdatedAt: product.updatedAt, phone: null, usdToSypRate: 125 }]);
+    // The post-save list mounts its own read. Let that effect settle before reopening the editor.
+    await act(async () => { await wait(10); });
+    assert.equal(window.location.pathname, '/settings');
+    assert.equal(reads, 2);
     await act(async () => renderer.unmount());
     await open();
-    assert.equal(reads, 2);
+    assert.equal(reads, 3);
     assert.equal(input('Phone').props.value, '');
     assert.equal(input('USD to SYP rate').props.value, '125');
     assert.equal(input('Store name (English)').props.value, 'Store');
@@ -604,7 +715,7 @@ test('unknown create outcome disables duplicate submissions until list reload', 
   await act(async () => { renderer = TestRenderer.create(React.createElement(AdminResourceManager, { lang: 'en', initialKind: 'categories', onEditingChange() {} })); });
   await act(async () => { await wait(); });
   await act(async () => { button(renderer.root, 'Add').props.onClick(); });
-  for (const [name, value] of [['Slug', 'devices'], ['Arabic name', 'أجهزة'], ['English name', 'Devices']]) {
+  for (const [name, value] of [['Arabic name', 'أجهزة'], ['English name', 'Devices']]) {
     const input = renderer.root.findAllByType('label').find((node) => node.children.includes(name)).findByType('input');
     await act(async () => { input.props.onChange({ target: { value } }); });
   }
@@ -643,7 +754,7 @@ test('product tag picker retains selections across pages and does not add inacti
   let inputs = renderer.root.findAllByType('input');
   assert.equal(inputs[1].props.disabled, true);
   await act(async () => { inputs[0].props.onChange(); });
-  await act(async () => { button(renderer.root, 'Next').props.onClick(); await wait(30); });
+  await act(async () => { renderer.root.findByProps({ 'aria-label': 'Next page' }).props.onClick(); await wait(30); });
   await act(async () => { await wait(30); });
   inputs = renderer.root.findAllByType('input');
   await act(async () => { inputs[0].props.onChange(); });
@@ -684,13 +795,17 @@ test('tag editor retains off-page categories, removes explicitly and refreshes a
         _count: { ...tag._count, categories: patch.categoryIds.length } };
       return response({ data: { item: tag } });
     }
+    if (pathname === '/api/admin/products') return response({data:{items:[],pagination:{page:1,totalPages:0}}});
     reads.push(pathname);
     const page = Number(searchParams.get('page'));
     const pagination = { page, total: 1, totalPages: 1, limit: 20 };
     if (pathname.endsWith('/use-case-tags')) return response({ data: { kind: 'use-case-tags', items: [tag], pagination } });
+    assert.equal(pathname, '/api/admin/taxonomy/categories');
+    const rows = [[originalId, 'Devices'], [addedId, 'Books'], [retainedId, 'Laptops']].map(([id, nameEn]) =>
+      ({ ...base, id, nameEn, parentId: null, _count: { products: 0, children: 0 } }));
+    if (!searchParams.has('active')) return response({data:{kind:'categories',items:rows,pagination:{...pagination,total:3}}});
     assert.equal(searchParams.get('active'), 'true');
-    const item = { ...base, id: page === 1 ? originalId : addedId, parentId: null, _count: { products: 0, children: 0 } };
-    return response({ data: { kind: 'categories', items: [item], pagination: { ...pagination, total: 21, totalPages: 2 } } });
+    return response({ data: { kind: 'categories', items: [rows[page-1]], pagination: { ...pagination, total: 21, totalPages: 2 } } });
   });
   let renderer;
   await act(async () => { renderer = TestRenderer.create(React.createElement(AdminResourceManager, { lang: 'en', initialKind: 'use-case-tags', onEditingChange() {} })); });
@@ -700,10 +815,10 @@ test('tag editor retains off-page categories, removes explicitly and refreshes a
   await act(async () => { await wait(); });
   const panel = () => renderer.root.findByProps({ id: button(renderer.root, 'Close category list').props['aria-controls'] });
   assert.equal(panel().findByProps({ type: 'checkbox' }).props.checked, true);
-  await act(async () => { button(panel(), 'Next').props.onClick(); });
+  await act(async () => { panel().findByProps({ 'aria-label': 'Next page' }).props.onClick(); });
   await act(async () => { await wait(); });
   await act(async () => { panel().findByProps({ type: 'checkbox' }).props.onChange(); });
-  const remove = renderer.root.findByProps({ 'aria-label': 'Remove ' + originalId });
+  const remove = renderer.root.findByProps({ 'aria-label': 'Remove Devices' });
   await act(async () => { remove.props.onClick(); });
   await act(async () => { renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); await wait(20); });
   assert.deepEqual(writes, [{ id: product.id, expectedUpdatedAt: product.updatedAt, categoryIds: [retainedId, addedId] }]);
@@ -711,8 +826,8 @@ test('tag editor retains off-page categories, removes explicitly and refreshes a
   assert.equal(reads.at(-1), '/api/admin/taxonomy/use-case-tags');
   assert.equal(reads.filter((path) => path.endsWith('/use-case-tags')).length, 3);
   await act(async () => button(renderer.root, 'Edit').props.onClick());
-  for (const id of [retainedId, addedId]) assert.ok(renderer.root.findByProps({ 'aria-label': 'Remove ' + id }));
-  assert.equal(renderer.root.findAllByProps({ 'aria-label': 'Remove ' + originalId }).length, 0);
+  for (const name of ['Laptops', 'Books']) assert.ok(renderer.root.findByProps({ 'aria-label': 'Remove ' + name }));
+  assert.equal(renderer.root.findAllByProps({ 'aria-label': 'Remove Devices' }).length, 0);
   await act(async () => renderer.unmount());
 });
 
@@ -730,7 +845,7 @@ test('category editor excludes self and direct children, and preserves the draft
   let renderer;
   await act(async () => { renderer = TestRenderer.create(React.createElement(AdminResourceManager, { lang: 'en', initialKind: 'categories', onEditingChange() {} })); });
   await act(async () => { await wait(); });
-  await act(async () => { renderer.root.findAllByType('a').find(n=>n.props['aria-label'] === 'Edit Devices (' + parent.id + ')').props.onClick(); });
+  await act(async () => { renderer.root.findAllByType('a').find(n=>n.props['aria-label'] === 'Edit Devices').props.onClick(); });
   await act(async () => { button(renderer.root, 'Choose category').props.onClick(); });
   await act(async () => { await wait(); });
   const panel = renderer.root.findByProps({ id: button(renderer.root, 'Close category list').props['aria-controls'] });
@@ -797,7 +912,9 @@ test('uncertain upload retains its key across reselection and navigation and doe
   assert.equal(window.location.search,'?page=2');
   await act(async()=>{await wait();});
   const receipt = renderer.root.findAllByProps({ role: 'status' }).find(node=>node.findAllByType('strong').some(label=>label.children.includes('Image saved')));
-  assert.ok(receipt.findAllByType('p').some(node=>node.children.includes(product.id)));
+  assert.equal(receipt.findByType('img').props.src, 'https://example.com/test.jpg');
+  assert.ok(receipt.findAllByType('p').some(node=>node.children.includes('image/jpeg')));
+  assert.ok(!receipt.findAllByType('p').some(node=>node.children.includes(product.id)));
   await act(async () => renderer.unmount());
 });
 
@@ -825,8 +942,8 @@ test('category and both banner kinds attach only a selected READY image in a ver
     await act(async () => { await wait(); });
     await act(async () => { button(renderer.root, 'Edit').props.onClick(); });
     await act(async () => { button(renderer.root, 'Choose managed media').props.onClick(); });
-    assert.equal(renderer.root.findAllByProps({ 'aria-label': 'Add (pending)' }).length, 0);
-    await act(async () => { renderer.root.findByProps({ 'aria-label': 'Add (' + mediaId + ')' }).props.onClick(); });
+    assert.deepEqual(renderer.root.findAllByType('button').map(node => node.props['aria-label']).filter(label => label?.startsWith('Add ')), ['Add JPEG image 1']);
+    await act(async () => { renderer.root.findByProps({ 'aria-label': 'Add JPEG image 1' }).props.onClick(); });
     await act(async () => { await renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
     assert.deepEqual(writes.at(-1), { id: product.id, expectedUpdatedAt: date, mediaId });
     await act(async () => renderer.unmount());
@@ -925,7 +1042,7 @@ test('service gallery attaches READY media, reopens with the owned image ID and 
     const save = () => act(async () => renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }));
     await edit();
     await act(async () => button(renderer.root, 'Choose managed media').props.onClick());
-    await click('Add (' + media.id + ')');
+    await click('Add PNG image 1');
     await click('Move up 2');
     await save();
     assert.deepEqual(writes[0], { id: product.id, expectedUpdatedAt: product.updatedAt, galleryConfiguration: { items: [
@@ -942,11 +1059,12 @@ test('service gallery attaches READY media, reopens with the owned image ID and 
     await edit();
     assert.equal(serviceReads, 6);
     assert.equal(renderer.root.findAllByProps({ 'aria-label': 'Remove 2' }).length, 0);
-    assert.ok(renderer.root.findByType('form').findAllByType('p').some((node) => node.children.includes(ownedId)));
+    assert.ok(renderer.root.findByType('form').findAllByType('img').some(node => node.props.src === media.url));
+    assert.ok(!renderer.root.findByType('form').findAllByType('p').some(node => node.children.includes(ownedId)));
   } finally { await act(async () => renderer.unmount()); }
 });
 
-test('offer save keeps a rejected draft and refreshes server state and snapshot time after a single PATCH', async (context) => {
+test('offer save keeps a rejected draft and refreshes server state and operational schedule after a single PATCH', async (context) => {
   const item = { id: product.id, productId: product.id, titleAr: 'عرض', titleEn: 'Offer', descriptionAr: null, descriptionEn: null,
     priceUsdCents: 1201, startsAt: '2030-01-01T12:00:00+03:00', endsAt: '2030-01-02T12:00:00+03:00',
     state: 'SCHEDULED', isEnabled: true, isExclusive: false, sortOrder: 0, createdAt: product.updatedAt, updatedAt: product.updatedAt };
@@ -954,6 +1072,7 @@ test('offer save keeps a rejected draft and refreshes server state and snapshot 
   context.mock.method(globalThis, 'fetch', async (url, init) => {
     if (String(url).endsWith('/api/version')) return version();
     assert.equal(init.credentials, 'include');
+    if (new URL(url).pathname === '/api/admin/products') return response({ data: {items: [product], pagination: {page:1,totalPages:1}} });
     assert.equal(new URL(String(url)).pathname, '/api/admin/offers');
     if (init.method === 'PATCH') {
       writes.push(JSON.parse(init.body));
@@ -968,7 +1087,7 @@ test('offer save keeps a rejected draft and refreshes server state and snapshot 
   await act(async () => { renderer = TestRenderer.create(React.createElement(AdminResourceManager, { lang: 'en', initialKind: 'offers', onEditingChange() {} })); });
   try {
     await act(async () => { await wait(); });
-    assert.equal(renderer.root.findAllByType('time')[0].props.dateTime, product.updatedAt);
+    assert.deepEqual(renderer.root.findAllByType('time').map(node => node.props.dateTime), [item.startsAt, item.endsAt]);
     await act(async () => button(renderer.root, 'Edit').props.onClick());
     const input = renderer.root.findAllByType('input').find((node) => node.props.value === 'Offer');
     await act(async () => input.props.onChange({ target: { value: 'Draft title' } }));
@@ -984,7 +1103,8 @@ test('offer save keeps a rejected draft and refreshes server state and snapshot 
     await act(async () => { saving.resolve(response({ data: { item } })); });
     await act(async () => {await wait();});
     assert.equal(reads, 3);
-    assert.equal(renderer.root.findAllByType('a').find(node=>node.props['aria-label'] === 'Edit Server title (' + item.id + ')').type, 'a');
+    await act(async()=>{ await wait(20); });
+    assert.equal(renderer.root.findByProps({'aria-label':'Edit Server title — Product'}).props.href, '/offers/' + item.id + '/edit');
     assert.equal(renderer.root.findAllByType('time')[0].props.dateTime, item.startsAt);
     assert.ok(renderer.root.findAllByType('p').some((node) => node.children.includes('Active')));
   } finally { await act(async () => renderer.unmount()); }
@@ -1041,7 +1161,7 @@ test('service filter changes take precedence over a pending post-save refresh', 
     await act(async () => { await wait(); });
     await act(async () => { old.resolve(list([item])); });
     assert.deepEqual(queries, [null, null, null, 'false']);
-    assert.equal(renderer.root.findByProps({ 'aria-label': 'Edit Archived service (' + item.id + ')' }).props.href.includes('/edit'), true);
+    assert.equal(renderer.root.findByProps({ 'aria-label': 'Edit Archived service' }).props.href.includes('/edit'), true);
   } finally { await act(async () => renderer.unmount()); }
 });
 
@@ -1078,7 +1198,7 @@ test('direct product edit scans past page one, loads references once and cancels
     const page=Number(searchParams.get('page'));
     return response({data:{items:page===1?[]:[product],references:page===1?references:undefined,pagination:{page,total:51,limit:50,totalPages:2}}});
   });
-  const Fixture=routed('/products/'+product.id+'/edit?from='+encodeURIComponent('/products?page=2&sort=sku'),parts=>
+  const Fixture=routed('/products/'+product.id+'/edit?from='+encodeURIComponent('/products?page=2&sort=name'),parts=>
     parts.length===2?element(ProductList):element(ProductEditor,{id:parts[2]}));
   let renderer;
   await act(async()=>{renderer=TestRenderer.create(element(Fixture,{lang:'en'}));});
@@ -1087,10 +1207,10 @@ test('direct product edit scans past page one, loads references once and cancels
     assert.equal(renderer.root.findAllByType('form').length,1);
     assert.deepEqual(reads.map(q=>[q.page,q.limit,q.includeReferences]),[['1','50','true'],['2','50',undefined]]);
     await act(async()=>button(renderer.root,'Cancel').props.onClick());
-    assert.equal(window.location.pathname+window.location.search,'/products?page=2&sort=sku');
+    assert.equal(window.location.pathname+window.location.search,'/products?page=2&sort=name');
     assert.equal(renderer.root.findAllByType('form').length,0);
     await act(async()=>{await wait();});
-    assert.equal(reads.at(-1).sort,'sku');
+    assert.equal(reads.at(-1).sort,'name');
   } finally {await act(async()=>renderer.unmount());}
 });
 
@@ -1149,4 +1269,148 @@ test('protected layout gates deep links, retains one session across navigation, 
     globalThis.document=previousDoc;globalThis.localStorage=previousStorage;globalThis.location=previousLocation;
     delete globalThis.routeAuth;
   }
+});
+
+test('one confirmed cookie session opens the requested route on the first protected render', async () => {
+  const { default: Login } = await import('../app/login/page.tsx');
+  const { default: Shell } = await import('../components/DashboardShell.tsx');
+  const { LoginTransitionProvider } = await import('../providers/login-transition.tsx');
+  const destination = '/taxonomy/use-case-tags?q=office';
+  const oldDocument = globalThis.document, oldLocation = window.location;
+  globalThis.document = Object.assign(new EventTarget(), {documentElement:{}});
+  window.location = new URL('/login?next='+encodeURIComponent(destination),'http://localhost:3001');
+  let reads = 0, submissions = 0;
+  const session = deferred(), redirects = [];
+  globalThis.routeAuth = {
+    email:async () => { submissions++; return {data:{user:{id:product.id}}}; },
+    getSession:() => { reads++; return session.promise; },
+  };
+  function Routes() {
+    const [path,setPath] = React.useState('/login');
+    const router = React.useMemo(()=>({replace(to){redirects.push(to);setPath(to);}}),[]);
+    return element(Navigation.Provider,{value:{router,path,params:new URLSearchParams()}},
+      path === '/login' ? element(Login) : element(Shell,null,element('article',null,'protected')));
+  }
+  let view;
+  try {
+    await act(async()=>{view=TestRenderer.create(element(LoginTransitionProvider,null,element(Routes)));});
+    await act(async()=>{ const submit=view.root.findByType('form').props.onSubmit;
+      void submit({preventDefault(){}}); void submit({preventDefault(){}});
+    });
+    assert.equal(submissions,1);
+    assert.equal(view.root.findAllByType('article').length,0);
+    assert.deepEqual(redirects,[]);
+    await act(async()=>session.resolve({data:{user:{id:product.id}}}));
+    assert.deepEqual(redirects,[destination]);
+    assert.equal(view.root.findByType('article').children[0],'protected');
+    assert.equal(view.root.findAllByProps({role:'status'}).length,0);
+    assert.equal(reads,1);
+  } finally {
+    if(view) await act(async()=>view.unmount());
+    globalThis.document=oldDocument; window.location=oldLocation; delete globalThis.routeAuth;
+  }
+});
+
+test('tag list shares paginated reads, links localized products and reports an unresolved association', async context => {
+  const tagId='550e8400-e29b-41d4-a716-446655440018';
+  const otherId='550e8400-e29b-41d4-a716-446655440019';
+  const tag={id:tagId,slug:'gaming',nameAr:'ألعاب',nameEn:'Gaming',createdAt:product.updatedAt,
+    updatedAt:product.updatedAt,isActive:true,sortOrder:1,categoryIds:[],_count:{products:2,categories:0}};
+  const pages=[];
+  context.mock.method(globalThis,'fetch',async (url, init)=>{
+    assert.equal(init.credentials,'include');
+    const {pathname,searchParams}=new URL(url);
+    if(pathname==='/api/admin/taxonomy/use-case-tags') return response({data:{kind:'use-case-tags',
+      items:[tag,{...tag,id:otherId,_count:{products:0,categories:0}}],pagination:{page:1,limit:20,total:2,totalPages:1}}});
+    assert.equal(pathname,'/api/admin/products');
+    const page=Number(searchParams.get('page')); pages.push(page);
+    return response({data:{items:page===2?[{...product,useCaseTags:[{id:tagId}]}]:[{...product,id:otherId,useCaseTags:[]}],
+      pagination:{page,totalPages:2,limit:50,total:2}}});
+  });
+  const Screen=routed('/taxonomy/use-case-tags?q=gaming',()=>element(ResourceList,{kind:'use-case-tags'}));
+  let view;
+  try {
+    await act(async()=>{view=TestRenderer.create(element(Screen,{lang:'en'}));});
+    await act(async()=>{await wait();});
+    await act(async()=>{await wait(30);});
+    const href='/products/'+product.id+'/edit?from='+encodeURIComponent('/taxonomy/use-case-tags?q=gaming');
+    const link=()=>view.root.findByProps({href}).findByType('bdi');
+    assert.equal(link().children[0],'Product');
+    assert.ok(view.root.findAllByType('p').some(node=>node.children.includes('Some linked products could not be resolved.')));
+    assert.ok(view.root.findAllByType('p').some(node=>node.children.includes('No linked products.')));
+    assert.ok(!view.root.findAllByType('a').some(node=>node.props['aria-label']?.includes(tagId)));
+    await act(async()=>view.update(element(Screen,{lang:'ar'})));
+    assert.equal(link().children[0],'منتج');
+    assert.deepEqual(pages,[1,2]);
+  } finally { if(view) await act(async()=>view.unmount()); }
+});
+
+test('creating an offer serializes the selected product ID and Syria-local inputs to the intended instants', async context => {
+  const pagination = {page:1,limit:20,total:1,totalPages:1};
+  const writes=[];
+  context.mock.method(globalThis,'fetch',async(url,init)=>{
+    const path=new URL(url).pathname;
+    if(path==='/api/version') return version();
+    if(path==='/api/admin/products') return response({data:{items:[product],pagination}});
+    assert.equal(path,'/api/admin/offers');
+    if(init.method==='POST') {
+      writes.push(JSON.parse(init.body));
+      return response({error:{code:'OFFER_OVERLAP'}},409);
+    }
+    return response({data:{items:[],pagination:{...pagination,total:0,totalPages:0},asOf:product.updatedAt}});
+  });
+  const Screen=routed('/offers/new',()=>element(ResourceEditor,{kind:'offers'}));
+  let view;
+  try {
+    await act(async()=>{view=TestRenderer.create(element(Screen,{lang:'en'}));});
+    await act(async()=>{await wait(30);});
+    const form=view.root.findByType('form');
+    const select=form.findAllByType('select').find(node=>node.findAllByType('option').some(opt=>opt.props.value===product.id));
+    assert.equal(select.findByProps({value:product.id}).children[0], 'Product');
+    await act(async()=>select.props.onChange({target:{value:product.id}}));
+    for(const [label,value] of [['Arabic title','عرض'],['English title','Offer'],['Offer price in USD cents','100'],
+      ['Starts at','2027-01-10T03:15'],['Ends at','2027-01-10T04:00']]) {
+      const input=form.findAllByType('label').find(node=>node.children.includes(label)).findByType('input');
+      await act(async()=>input.props.onChange({target:{value}}));
+    }
+    await act(async()=>form.props.onSubmit({preventDefault(){}}));
+    assert.equal(writes.length,1);
+    assert.equal(writes[0].productId, product.id);
+    assert.equal(writes[0].startsAt,'2027-01-10T00:15:00.000Z');
+    assert.equal(writes[0].endsAt,'2027-01-10T01:00:00.000Z');
+    assert.equal(select.props.value,product.id);
+    assert.deepEqual(form.findAllByProps({type:'datetime-local'}).map(el=>el.props.value),
+      ['2027-01-10T03:15:00.000','2027-01-10T04:00:00.000']);
+  } finally { if(view) await act(async()=>view.unmount()); }
+});
+
+test('pagination mirrors its chevrons without reversing commands and hides single-page lists', async () => {
+  const { default: Controls } = await import('../components/PaginationControls.tsx');
+  const pages = [];
+  let view;
+  try {
+    for (const lang of ['ar','en']) {
+      const render = totalPages => element(Controls, { lang, page: totalPages === 1 ? 1 : 2, totalPages, onPage: p => pages.push(p) });
+      await act(async () => { view = TestRenderer.create(render(4)); });
+      const buttons = view.root.findAllByType('button');
+      assert.equal(view.root.findByType('nav').props.dir, lang === 'ar' ? 'rtl' : 'ltr');
+      assert.match(buttons[0].findByType('svg').props.className, lang === 'ar' ? /chevron-right/ : /chevron-left/);
+      buttons.forEach(b => b.props.onClick());
+      await act(async () => view.update(render(1)));
+      assert.equal(view.toJSON(), null);
+      await act(async () => view.unmount());
+    }
+    assert.deepEqual(pages, [1,3,1,3]);
+  } finally { if (view) await act(async () => view.unmount()); }
+});
+
+test('long dropdowns search the displayed names while retaining disabled choices and original record IDs', async () => {
+  const { selectOptions, matchingSelectOptions, openSelectOnEnter } = await import('../components/AdminSelect.tsx');
+  const rows = Array.from({length: 27}, (_, i) => element('option', {key:i, value:'id-' + i, disabled:i === 26}, 'حاسوب Pixel ', i));
+  const found = matchingSelectOptions(selectOptions(rows), ' pixel 26 ');
+  assert.deepEqual(found, [{value:'id-26', text:'حاسوب Pixel 26', disabled:true}]);
+  const actions = [];
+  for (const key of ['Tab', 'Escape', 'Enter']) openSelectOnEnter({ key, preventDefault: () => actions.push('prevent submit'),
+    currentTarget: {click: () => actions.push('open')} });
+  assert.deepEqual(actions, ['prevent submit', 'open']);
 });

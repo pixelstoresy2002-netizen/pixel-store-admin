@@ -45,7 +45,7 @@ export default function DashboardOverview() {
           requests: 'كل الطلبات',
           offers: 'العروض الفعالة',
           services: 'الخدمات الفعالة',
-          asOf: 'وقت البيانات',
+
           statuses: 'الطلبات حسب الحالة',
           offerNote: 'العروض الفعالة حسب حالة التفعيل والوقت، بغض النظر عن ظهور المنتج أو صلاحية الخصم.',
           names: ['جديد', 'تم التواصل', 'قيد المعالجة', 'مكتمل', 'ملغى'],
@@ -59,7 +59,7 @@ export default function DashboardOverview() {
           requests: 'Total requests',
           offers: 'Active offers',
           services: 'Active services',
-          asOf: 'Snapshot time',
+
           statuses: 'Requests by status',
           offerNote:
             'Active offers reflect enabled schedule, regardless of product visibility or discount validity.',
@@ -119,15 +119,6 @@ export default function DashboardOverview() {
                 </div>
               ))}
             </dl>
-            <p className="mt-3 text-xs text-slate-500">
-              {t.asOf}:{' '}
-              <time dateTime={data.asOf}>
-                {new Intl.DateTimeFormat(lang === 'ar' ? 'ar' : 'en-US', {
-                  dateStyle: 'medium',
-                  timeStyle: 'long',
-                }).format(new Date(data.asOf))}
-              </time>
-            </p>
           </div>
         )
       )}

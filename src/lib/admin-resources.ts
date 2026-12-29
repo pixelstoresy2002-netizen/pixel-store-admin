@@ -1,3 +1,5 @@
+import { managementPageSize } from './pagination.ts';
+import { creationSlug } from './creation-slug.ts';
 import { ApiError, apiRequest, queryString } from './api.ts';
 import { isApiDateTime as offerTimestamp } from './api-date-time.ts';
 import { verifyBackendMvp } from './backend-version.ts';
@@ -13,18 +15,17 @@ export type ResourceList = { items: ResourceRecord[]; pagination: Pagination; as
 const slug: ResourceField = { key: 'slug', ar: 'الرابط', en: 'Slug', required: true, max: 120 };
 const arName: ResourceField = { key: 'nameAr', ar: 'الاسم بالعربية', en: 'Arabic name', required: true, max: 200 };
 const enName: ResourceField = { key: 'nameEn', ar: 'الاسم بالإنجليزية', en: 'English name', required: true, max: 200 };
-const order: ResourceField = { key: 'sortOrder', ar: 'الترتيب', en: 'Sort order', type: 'number', maxNumber: 10000 };
 const active: ResourceField = { key: 'isActive', ar: 'فعّال', en: 'Active', type: 'boolean' };
-const image: ResourceField = { key: 'mediaId', ar: 'معرّف الصورة الجاهزة', en: 'READY media ID', type: 'uuid' };
+const image: ResourceField = { key: 'mediaId', ar: 'الصورة الجاهزة', en: 'Ready image', type: 'uuid' };
 const titleAr: ResourceField = { key: 'titleAr', ar: 'العنوان بالعربية', en: 'Arabic title', required: true, max: 200 };
 const titleEn: ResourceField = { key: 'titleEn', ar: 'العنوان بالإنجليزية', en: 'English title', required: true, max: 200 };
 export const resourceFields: Record<ResourceKind, ResourceField[]> = {
-  categories: [slug, arName, enName, { key: 'parentId', ar: 'الفئة الأب', en: 'Parent category', type: 'uuid', nullable: true }, image, active, order],
-  brands: [slug, { key: 'name', ar: 'اسم العلامة', en: 'Brand name', required: true, max: 200 }, active, order],
-  'use-case-tags': [slug, arName, enName, { key: 'categoryIds', ar: 'الفئات المرتبطة', en: 'Associated categories', type: 'uuid-list' }, active, order],
-  offers: [{ key: 'productId', ar: 'معرّف المنتج', en: 'Product ID', type: 'uuid', required: true, createOnly: true }, titleAr, titleEn, { key: 'descriptionAr', ar: 'الوصف بالعربية', en: 'Arabic description', nullable: true, max: 10000 }, { key: 'descriptionEn', ar: 'الوصف بالإنجليزية', en: 'English description', nullable: true, max: 10000 }, { key: 'priceUsdCents', ar: 'سعر العرض بالسنت الأمريكي', en: 'Offer price in USD cents', type: 'number', required: true, maxNumber: 100000000 }, { key: 'startsAt', ar: 'البداية ISO 8601', en: 'Starts at ISO 8601', type: 'date', required: true }, { key: 'endsAt', ar: 'النهاية ISO 8601', en: 'Ends at ISO 8601', type: 'date', required: true }, { key: 'isEnabled', ar: 'مفعّل', en: 'Enabled', type: 'boolean' }, { key: 'isExclusive', ar: 'حصري', en: 'Exclusive', type: 'boolean' }, order],
-  banners: [{ key: 'kind', ar: 'النوع', en: 'Kind', type: 'banner-kind', required: true }, titleAr, titleEn, { ...image, required: true }, { key: 'subtitleAr', ar: 'النص الفرعي بالعربية', en: 'Arabic subtitle', nullable: true, max: 1000 }, { key: 'subtitleEn', ar: 'النص الفرعي بالإنجليزية', en: 'English subtitle', nullable: true, max: 1000 }, { key: 'destinationUrl', ar: 'الوجهة', en: 'Destination', type: 'destination', nullable: true }, { key: 'destinationLabelAr', ar: 'اسم الوجهة بالعربية', en: 'Arabic destination label', nullable: true, max: 100 }, { key: 'destinationLabelEn', ar: 'اسم الوجهة بالإنجليزية', en: 'English destination label', nullable: true, max: 100 }, active, order],
-  services: [slug, arName, enName, { key: 'descriptionAr', ar: 'الوصف بالعربية', en: 'Arabic description', required: true, max: 10000 }, { key: 'descriptionEn', ar: 'الوصف بالإنجليزية', en: 'English description', required: true, max: 10000 }, { key: 'shortDescriptionAr', ar: 'الوصف المختصر بالعربية', en: 'Arabic short description', nullable: true, max: 1000 }, { key: 'shortDescriptionEn', ar: 'الوصف المختصر بالإنجليزية', en: 'English short description', nullable: true, max: 1000 }, active, { key: 'isFeatured', ar: 'مميز', en: 'Featured', type: 'boolean' }, order],
+  categories: [slug, arName, enName, { key: 'parentId', ar: 'الفئة الأب', en: 'Parent category', type: 'uuid', nullable: true }, image, active],
+  brands: [slug, { key: 'name', ar: 'اسم العلامة', en: 'Brand name', required: true, max: 200 }, active],
+  'use-case-tags': [slug, arName, enName, { key: 'categoryIds', ar: 'الفئات المرتبطة', en: 'Associated categories', type: 'uuid-list' }, active],
+  offers: [{ key: 'productId', ar: 'المنتج', en: 'Product', type: 'uuid', required: true, createOnly: true }, titleAr, titleEn, { key: 'descriptionAr', ar: 'الوصف بالعربية', en: 'Arabic description', nullable: true, max: 10000 }, { key: 'descriptionEn', ar: 'الوصف بالإنجليزية', en: 'English description', nullable: true, max: 10000 }, { key: 'priceUsdCents', ar: 'سعر العرض بالسنت الأمريكي', en: 'Offer price in USD cents', type: 'number', required: true, maxNumber: 100000000 }, { key: 'startsAt', ar: 'البداية', en: 'Starts at', type: 'date', required: true }, { key: 'endsAt', ar: 'النهاية', en: 'Ends at', type: 'date', required: true }, { key: 'isEnabled', ar: 'مفعّل', en: 'Enabled', type: 'boolean' }, { key: 'isExclusive', ar: 'حصري', en: 'Exclusive', type: 'boolean' }],
+  banners: [{ key: 'kind', ar: 'النوع', en: 'Kind', type: 'banner-kind', required: true }, titleAr, titleEn, { ...image, required: true }, { key: 'subtitleAr', ar: 'النص الفرعي بالعربية', en: 'Arabic subtitle', nullable: true, max: 1000 }, { key: 'subtitleEn', ar: 'النص الفرعي بالإنجليزية', en: 'English subtitle', nullable: true, max: 1000 }, { key: 'destinationUrl', ar: 'الوجهة', en: 'Destination', type: 'destination', nullable: true }, { key: 'destinationLabelAr', ar: 'اسم الوجهة بالعربية', en: 'Arabic destination label', nullable: true, max: 100 }, { key: 'destinationLabelEn', ar: 'اسم الوجهة بالإنجليزية', en: 'English destination label', nullable: true, max: 100 }, active],
+  services: [slug, arName, enName, { key: 'descriptionAr', ar: 'الوصف بالعربية', en: 'Arabic description', required: true, max: 10000 }, { key: 'descriptionEn', ar: 'الوصف بالإنجليزية', en: 'English description', required: true, max: 10000 }, { key: 'shortDescriptionAr', ar: 'الوصف المختصر بالعربية', en: 'Arabic short description', nullable: true, max: 1000 }, { key: 'shortDescriptionEn', ar: 'الوصف المختصر بالإنجليزية', en: 'English short description', nullable: true, max: 1000 }, active, { key: 'isFeatured', ar: 'مميز', en: 'Featured', type: 'boolean' }],
 };
 export function resourcePath(kind: ResourceKind): string { return ['categories', 'brands', 'use-case-tags'].includes(kind) ? `/api/admin/taxonomy/${kind}` : `/api/admin/${kind}`; }
 function object(v: unknown): v is Record<string, unknown> { return v !== null && typeof v === 'object' && !Array.isArray(v); }
@@ -65,23 +66,25 @@ export function resourceDraft(kind: ResourceKind, item?: ResourceRecord): Record
     const value = item?.[field.key];
     return [field.key, field.type === 'boolean' ? value === true : Array.isArray(value) ? value.join(', ') : value == null ? '' : String(value)];
   }));
+  if (!item && resourceFields[kind].includes(slug)) draft.__slugSeed = crypto.randomUUID();
   if (kind === 'categories' && item) draft.__clearMedia = false;
   return draft;
 }
 export function resourcePayload(kind: ResourceKind, draft: Record<string, string | boolean>, item?: ResourceRecord): Record<string, unknown> | null {
   const patch: Record<string, unknown> = item ? { id: item.id, expectedUpdatedAt: item.updatedAt } : {};
-  const original = resourceDraft(kind, item);
-  const isTaxonomy = kind === 'categories' || kind === 'brands' || kind === 'use-case-tags';
+  const original = item ? resourceDraft(kind, item) : {};
   for (const field of resourceFields[kind]) {
-    if (item && field.createOnly) continue;
-    const raw = draft[field.key];
+    if (item && (field.createOnly || field.key === 'slug')) continue;
+    const raw = field.key === 'slug' && !draft.slug
+      ? creationSlug(String(draft.nameEn || draft.nameAr || draft.name || ''), String(draft.__slugSeed))
+      : draft[field.key];
     if (item && raw === original[field.key]) continue;
     if (field.type === 'boolean') {
-      if (item || raw === true || isTaxonomy) patch[field.key] = raw === true;
+      patch[field.key] = raw === true;
       continue;
     }
     const value = String(raw ?? '').trim();
-    if (!value) { if ((item && field.key === 'sortOrder') || (!item && field.required)) throw new ResourceValidationError(field.key); if (item && field.nullable) patch[field.key] = null; else if (item && field.type === 'uuid-list') patch[field.key] = []; else if (item && field.required && field.key !== 'mediaId') throw new ResourceValidationError(field.key); continue; }
+    if (!value) { if ((!item && field.required)) throw new ResourceValidationError(field.key); if (item && field.nullable) patch[field.key] = null; else if (item && field.type === 'uuid-list') patch[field.key] = []; else if (item && field.required && field.key !== 'mediaId') throw new ResourceValidationError(field.key); continue; }
     if (field.max && value.length > field.max) throw new ResourceValidationError(field.key);
     if (field.key === 'slug' && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) throw new ResourceValidationError(field.key);
     if (field.type === 'number') { if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) > (field.maxNumber ?? 10000)) throw new ResourceValidationError(field.key); patch[field.key] = Number(value); }
@@ -103,10 +106,10 @@ export function resourcePayload(kind: ResourceKind, draft: Record<string, string
   if (kind === 'offers' && Date.parse(String(draft.startsAt).trim()) >= Date.parse(String(draft.endsAt).trim())) throw new ResourceValidationError('endsAt');
   return item && Object.keys(patch).length === 2 ? null : patch;
 }
-export function resourceQuery(kind: ResourceKind, page: number, filters?: { q: string; status: string; bannerKind: string }): string {
-  return queryString({ page, limit: 20, q: kind === 'banners' ? undefined : filters?.q, state: kind === 'offers' ? filters?.status : undefined, active: kind !== 'offers' ? filters?.status : undefined, kind: kind === 'banners' ? filters?.bannerKind : undefined });
+export function resourceQuery(kind: ResourceKind, page: number, filters?: { q: string; status: string; bannerKind: string }, limit = managementPageSize): string {
+  return queryString({ page, limit, q: kind === 'banners' ? undefined : filters?.q, state: kind === 'offers' ? filters?.status : undefined, active: kind !== 'offers' ? filters?.status : undefined, kind: kind === 'banners' ? filters?.bannerKind : undefined });
 }
-export async function fetchResource(kind: ResourceKind, page: number, signal?: AbortSignal, filters?: { q: string; status: string; bannerKind: string }): Promise<ResourceList> { return normalizeResourceList(kind, (await apiRequest<unknown>(`${resourcePath(kind)}?${resourceQuery(kind, page, filters)}`, {}, signal)).data); }
+export async function fetchResource(kind: ResourceKind, page: number, signal?: AbortSignal, filters?: { q: string; status: string; bannerKind: string }, limit = managementPageSize): Promise<ResourceList> { return normalizeResourceList(kind, (await apiRequest<unknown>(`${resourcePath(kind)}?${resourceQuery(kind, page, filters, limit)}`, {}, signal)).data); }
 export async function saveResource(kind: ResourceKind, draft: Record<string, string | boolean>, item?: ResourceRecord, gallery?: { items: GalleryItem[] }, content?: { highlights?: ServiceContentItem[]; workflowSteps?: ServiceContentItem[] }): Promise<void> {
   let payload = resourcePayload(kind, draft, item);
   if (gallery) {

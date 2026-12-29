@@ -1,4 +1,6 @@
 'use client';
+import AdminSelect from '@/components/AdminSelect';
+import PaginationControls from '@/components/PaginationControls';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, useRef } from 'react';
 import { ApiError } from '@/lib/api';
@@ -16,12 +18,13 @@ import { formatPublicOfferUsd } from '@/lib/public-offers';
 import type { Language } from '@/types/api';
 import { useDashboard } from '@/providers/dashboard';
 import { useManagementRoute } from '@/hooks/use-management-route';
+import { displayDate } from '@/lib/syria-time';
+import { linkedCount, LinkedProducts, productLabel, ReferenceStatus, useProductDirectory } from '@/features/products/ProductReferences';
+
+import { useCategoryNames } from '@/hooks/use-category-names';
+
 function OfferTime({ value, lang }: { value: string; lang: Language }) {
-  const formatted = new Intl.DateTimeFormat(lang, {
-    dateStyle: 'medium',
-    timeStyle: 'long',
-    timeZone: 'UTC',
-  }).format(new Date(value));
+  const formatted = displayDate(value, lang);
   return (
     <time dateTime={value}>
       <bdi>{formatted}</bdi>
@@ -33,16 +36,18 @@ function TaxonomyDetails({
   kind,
   item,
   rows,
+  parents,
   lang,
 }: {
   kind: ResourceKind;
   item: ResourceRecord;
   rows: ResourceRecord[];
+  parents: Map<string, ResourceRecord | null>;
   lang: Language;
 }) {
   const ar = lang === 'ar';
   const parent =
-    kind === 'categories' && item.parentId ? rows.find((row) => row.id === item.parentId) : undefined;
+    kind === 'categories' && item.parentId ? rows.find((row) => row.id === item.parentId) ?? parents.get(String(item.parentId)) : undefined;
   return (
     <p className="mt-1 break-words text-xs text-slate-600">
       {ar ? 'الترتيب' : 'Sort order'} {String(item.sortOrder)}
@@ -53,7 +58,7 @@ function TaxonomyDetails({
           {item.parentId ? (
             <>
               {ar ? 'الفئة الأب' : 'Parent category'}:{' '}
-              <bdi>{String(parent?.[ar ? 'nameAr' : 'nameEn'] ?? item.parentId)}</bdi>
+              <bdi>{String(parent?.[ar ? 'nameAr' : 'nameEn'] || parent?.nameAr || parent?.nameEn || (ar ? 'الفئة غير متاحة' : 'Category unavailable'))}</bdi>
             </>
           ) : ar ? (
             'فئة رئيسية'
@@ -126,6 +131,11 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
       controller.abort();
     };
   }, [load]);
+  const directory = useProductDirectory((kind === 'offers' && !!list?.items.length) || (kind === 'use-case-tags' && !!list?.items.some(row => linkedCount(row) !== 0)));
+  const parents = useCategoryNames(kind === 'categories' && list ? list.items.flatMap(row =>
+    typeof row.parentId === 'string' && !list.items.some(parent => parent.id === row.parentId) ? [row.parentId] : []) : []);
+  const query = route.params.toString();
+  const from = resourceBase(kind) + (query ? '?' + query : '');
   const t = resourceCopy(lang);
   const pages = paginationState(page, Math.min(10000, list?.pagination.totalPages ?? 0));
   function change(changes: Record<string, string | number>) {
@@ -152,10 +162,10 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
         )}
         <label className="text-sm font-semibold">
           {lang === 'ar' ? 'الحالة' : 'Status'}
-          <select
+          <AdminSelect lang={lang}
             value={status}
             onChange={(event) => change({ status: event.target.value })}
-            className="mt-1 block rounded border p-2 font-normal"
+            className="admin-filter mt-1 block rounded border p-2 font-normal"
           >
             <option value="">{lang === 'ar' ? 'الكل' : 'All'}</option>
             {kind === 'offers' ? (
@@ -170,20 +180,20 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
                 <option value="false">{t.inactive}</option>
               </>
             )}
-          </select>
+          </AdminSelect>
         </label>
         {kind === 'banners' && (
           <label className="text-sm font-semibold">
             {lang === 'ar' ? 'النوع' : 'Kind'}
-            <select
+            <AdminSelect lang={lang}
               value={bannerKind}
               onChange={(event) => change({ kind: event.target.value })}
-              className="mt-1 block rounded border p-2 font-normal"
+              className="admin-filter mt-1 block rounded border p-2 font-normal"
             >
               <option value="">{lang === 'ar' ? 'الكل' : 'All'}</option>
               <option value="HERO">HERO</option>
               <option value="PROMO">PROMO</option>
-            </select>
+            </AdminSelect>
           </label>
         )}
         <button
@@ -217,21 +227,20 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
       ) : (
         list && (
           <>
-            {kind === 'offers' && list.asOf && (
-              <p className="text-xs text-slate-600">
-                {lang === 'ar' ? 'حالة العروض حسب وقت الخادم' : 'Offer states as of'}{' '}
-                <OfferTime value={list.asOf} lang={lang} />
-              </p>
-            )}
+            {kind === 'offers' && list.items.length > 0 && <ReferenceStatus directory={directory} lang={lang} />}
+            <p className="text-sm text-slate-600">{lang === 'ar' ? 'عدد النتائج' : 'Results'}: {list.pagination.total.toLocaleString(lang)}</p>
             {list.items.length ? (
               <ul className="space-y-2">
                 {list.items.map((item) => {
                   const name =
-                    kind === 'brands'
+                    (kind === 'brands'
                       ? item.name
                       : kind === 'offers' || kind === 'banners'
                         ? item[lang === 'ar' ? 'titleAr' : 'titleEn']
-                        : item[lang === 'ar' ? 'nameAr' : 'nameEn'];
+                        : item[lang === 'ar' ? 'nameAr' : 'nameEn']) || item.nameAr || item.nameEn || item.titleAr || item.titleEn || item.slug || (lang === 'ar' ? 'الاسم غير متاح' : 'Name unavailable');
+                  const product = kind === 'offers' && directory.result && directory.result !== 'error'
+                    ? directory.result.products.find(product => product.id === item.productId) : undefined;
+                  const linkedName = product ? productLabel(product, lang) : '';
                   const isActive = kind === 'offers' ? item.isEnabled : item.isActive;
                   return (
                     <li
@@ -253,7 +262,6 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
                           {String(name)}
                         </p>
                         <p className="break-all text-xs text-slate-500">
-                          <span dir="ltr">{item.id}</span> ·{' '}
                           {kind === 'offers'
                             ? offerStates[String(item.state)][lang]
                             : isActive
@@ -267,8 +275,9 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
                           </p>
                         )}
                         {(kind === 'categories' || kind === 'brands' || kind === 'use-case-tags') && (
-                          <TaxonomyDetails kind={kind} item={item} rows={list.items} lang={lang} />
+                          <TaxonomyDetails kind={kind} item={item} rows={list.items} parents={parents} lang={lang} />
                         )}
+                        {kind === 'offers' && directory.result && directory.result !== 'error' && <p><bdi>{linkedName || (lang === 'ar' ? 'المنتج غير متاح' : 'Product unavailable')}</bdi></p>}
                         {kind === 'offers' && (
                           <p className="mt-1 text-sm">
                             {formatPublicOfferUsd(Number(item.priceUsdCents), lang)} ·{' '}
@@ -276,6 +285,7 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
                             <OfferTime value={String(item.endsAt)} lang={lang} />
                           </p>
                         )}
+                        {kind === 'use-case-tags' && <LinkedProducts directory={directory} lang={lang} item={item} from={from} />}
                         {kind === 'services' && (
                           <p dir="auto" className="mt-1 whitespace-pre-wrap text-sm">
                             {String(item[lang === 'ar' ? 'shortDescriptionAr' : 'shortDescriptionEn'] ?? '')}
@@ -307,7 +317,7 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
                       <Link
                         prefetch={false}
                         href={route.link(item.id + '/edit')}
-                        aria-label={`${t.edit} ${String(name)} (${item.id})`}
+                        aria-label={[t.edit + ' ' + String(name), linkedName].filter(Boolean).join(' — ')}
                         className="font-bold text-[#d75b24] underline disabled:opacity-40"
                       >
                         {t.edit}
@@ -320,33 +330,7 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
               <p>{t.empty}</p>
             )}
             {pages.show && (
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  disabled={!pages.canPrevious}
-                  onClick={() => {
-                    sequence.current++;
-                    change({ page: page - 1 });
-                  }}
-                  className="rounded border px-3 py-1 disabled:opacity-40"
-                >
-                  {t.previous}
-                </button>
-                <span>
-                  {t.page} {page}/{pages.lastPage}
-                </span>
-                <button
-                  type="button"
-                  disabled={!pages.canNext}
-                  onClick={() => {
-                    sequence.current++;
-                    change({ page: page + 1 });
-                  }}
-                  className="rounded border px-3 py-1 disabled:opacity-40"
-                >
-                  {t.next}
-                </button>
-              </div>
+              <PaginationControls page={page} totalPages={pages.lastPage} lang={lang} onPage={next => { sequence.current++; change({ page: next }); }} />
             )}
           </>
         )

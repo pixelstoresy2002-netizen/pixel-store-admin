@@ -1,4 +1,6 @@
 'use client';
+import PaginationControls from '@/components/PaginationControls';
+import { mediaLabel } from '@/lib/media-label';
 
 import { useEffect, useId, useState } from 'react';
 import { ApiError } from '@/lib/api';
@@ -18,7 +20,7 @@ export default function ReadyMediaPicker({ lang, selectedIds, full = false, onSe
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    void fetchMedia(page, controller.signal)
+    void fetchMedia(page, controller.signal, 20)
       .then((data) => { if (!controller.signal.aborted) setResult({ data }); })
       .catch((error: unknown) => { if (!controller.signal.aborted) setResult({ error }); });
     return () => controller.abort();
@@ -37,21 +39,18 @@ export default function ReadyMediaPicker({ lang, selectedIds, full = false, onSe
         {result.error instanceof ApiError && result.error.requestId && <> <bdi>{result.error.requestId}</bdi></>}
         <button type="button" className="ms-2 underline" onClick={() => { setResult(null); setAttempt(attempt + 1); }}>{ar ? 'إعادة المحاولة' : 'Retry'}</button>
       </p> : <>
-        {ready.length ? <ul>{ready.map((item) => {
+        {ready.length ? <ul>{ready.map((item, index) => {
+          const label = mediaLabel(item.mimeType, (page - 1) * result.data.pagination.limit + index + 1, lang);
           const selected = selectedIds.includes(item.id);
           const action = selected ? (ar ? 'مضافة' : 'Added') : (ar ? 'إضافة' : 'Add');
           return <li key={item.id} className="flex flex-wrap items-center gap-2 py-1">
             <div className="w-24"><SafeImage key={item.url} url={item.url} alt="" lang={lang} /></div>
-            <bdi className="break-all text-xs">{item.publicId} · {item.id}</bdi>
-            <button type="button" aria-label={action + ' (' + item.id + ')'} disabled={selected || full}
+            <bdi className="break-all text-xs">{label}</bdi>
+            <button type="button" aria-label={action + ' ' + label} disabled={selected || full}
               onClick={() => onSelect(item)} className="rounded border px-2 disabled:opacity-40">{action}</button>
           </li>;
         })}</ul> : <p>{ar ? 'لا توجد صور جاهزة في هذه الصفحة.' : 'No READY images on this page.'}</p>}
-        <div className="flex items-center gap-2">
-          <button type="button" disabled={page <= 1} onClick={() => changePage(page - 1)} className="rounded border px-2 disabled:opacity-40">{ar ? 'السابق' : 'Previous'}</button>
-          <span>{page}/{Math.max(1, result.data.pagination.totalPages)}</span>
-          <button type="button" disabled={page >= Math.min(10000, result.data.pagination.totalPages)} onClick={() => changePage(page + 1)} className="rounded border px-2 disabled:opacity-40">{ar ? 'التالي' : 'Next'}</button>
-        </div>
+        <PaginationControls page={page} totalPages={result.data.pagination.totalPages} lang={lang} onPage={changePage} />
       </>}
     </div>}
   </div>;

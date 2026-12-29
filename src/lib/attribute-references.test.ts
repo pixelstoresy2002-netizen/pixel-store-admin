@@ -30,3 +30,22 @@ test('protected paginated read preserves errors and supports a retry', async (co
   await assert.rejects(fetchAttributeReferences(0), InvalidAttributeReferences);
   assert.equal(calls, 2);
 });
+
+test('specification searches find later pages by translated name or value and reuse cached pages', async context => {
+  const { specificationPage } = await import('./product-specifications.ts');
+  const calls: string[] = [];
+  context.mock.method(globalThis, 'fetch', async (url: string) => {
+    calls.push(url);
+    const page = Number(new URL(url).searchParams.get('page'));
+    return Response.json({ data: { pagination: { page, limit: 1, total: 2, totalPages: 2 }, items: [
+      page === 1 ? item : { ...item, valueId: 'second', value: { ar: 'سلكي', en: 'Wired' } },
+    ] } });
+  });
+  const cache = new Map();
+  const signal = new AbortController().signal;
+  const found = await specificationPage(1, 'WIRED', signal, cache);
+  assert.deepEqual(found.items.map(entry => entry.valueId), ['second']);
+  assert.equal(found.pagination.totalPages, 1);
+  assert.deepEqual((await specificationPage(2, 'اتصال', signal, cache)).items, found.items);
+  assert.equal(calls.length, 2);
+});

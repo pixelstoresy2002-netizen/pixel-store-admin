@@ -1,3 +1,5 @@
+export const managementPageSize = 10;
+
 /** Keep a route back to earlier pages even when the result set shrinks. */
 export function paginationState(page: number, totalPages: number) {
   const lastPage = Math.max(1, totalPages);

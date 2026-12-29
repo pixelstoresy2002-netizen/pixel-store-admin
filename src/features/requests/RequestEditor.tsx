@@ -1,6 +1,8 @@
 'use client';
 
+import AdminSelect from '@/components/AdminSelect';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { displayDate } from '@/lib/syria-time';
 import { apiRequest, ApiError } from '@/lib/api';
 import { verifyBackendMvp } from '@/lib/backend-version';
 import {
@@ -143,13 +145,12 @@ function RequestCard({
             {productName}
           </h2>
           <p className="text-xs text-slate-500">
-            <span dir="ltr">{item.productSku}</span> ·{' '}
-            {new Date(item.createdAt).toLocaleString(lang === 'ar' ? 'ar' : 'en-US')}
+            {displayDate(item.createdAt, lang)}
           </p>
         </div>
         <label className="text-sm font-medium">
           {t.filter}
-          <select
+          <AdminSelect lang={lang}
             aria-label={`${t.filter} — ${productName} (${item.customerName})`}
             aria-describedby={error ? errorId : undefined}
             disabled={locked || saving || needsReload}
@@ -162,7 +163,7 @@ function RequestCard({
                 {labels[value][lang]}
               </option>
             ))}
-          </select>
+          </AdminSelect>
         </label>
       </div>
       <p className="mt-3 text-sm">

@@ -21,12 +21,12 @@ export const errorMessages: Record<string, Record<Language, string>> = {
     en: 'The limit is five HERO and two PROMO banners, including inactive banners.',
   },
   SERVICE_CONFLICT: {
-    ar: 'راجع رابط الخدمة لاحتمال تكراره، وحدّث القائمة إذا تغيّر السجل.',
-    en: 'Check for a duplicate service slug, or reload the list if the record changed.',
+    ar: 'راجع اسم الخدمة لاحتمال تكراره، وحدّث القائمة إذا تغيّر السجل.',
+    en: 'Check the service name and reload the list if the record changed.',
   },
   PRODUCT_NOT_FOUND: {
-    ar: 'تعذّر العثور على المنتج المرتبط بالعرض. تحقّق من معرّف المنتج.',
-    en: 'The linked product was not found. Check the product ID.',
+    ar: 'تعذّر العثور على المنتج المرتبط بالعرض. حدّث القائمة وتحقّق من المنتج المحدد.',
+    en: 'The linked product was not found. Reload and check the selected product.',
   },
   ADMIN_ORIGIN_DENIED: {
     ar: 'رفض الخادم الحفظ من عنوان لوحة الإدارة الحالي.',
@@ -41,8 +41,8 @@ export const errorMessages: Record<string, Record<Language, string>> = {
     en: 'Variant products cannot use product-level offers.',
   },
   TAXONOMY_CONFLICT: {
-    ar: 'تعارض الحفظ. راجع الرابط والاسم لاحتمال التكرار، أو حدّث السجل إذا تغيّر منذ فتحه.',
-    en: 'The record conflicts with existing data. Check for a duplicate slug or name, or reload if the record has changed.',
+    ar: 'تعارض الحفظ. راجع الاسم لاحتمال التكرار، أو حدّث السجل إذا تغيّر منذ فتحه.',
+    en: 'The record conflicts with existing data. Check for a duplicate name, or reload if the record has changed.',
   },
   TAXONOMY_NOT_FOUND: {
     ar: 'لم يُعثر على السجل. حدّث القائمة للتحقق من حالته.',
@@ -52,7 +52,7 @@ export const errorMessages: Record<string, Record<Language, string>> = {
     ar: 'السجل مرتبط ببيانات أخرى ولا يمكن أرشفته حالياً.',
     en: 'The record is referenced and cannot currently be archived.',
   },
-  INVALID_MEDIA: { ar: 'اختر معرّف ملف وسائط صالحاً بحالة READY.', en: 'Choose a valid READY media ID.' },
+  INVALID_MEDIA: { ar: 'اختر صورة جاهزة من مكتبة الوسائط.', en: 'Choose a ready image from the media library.' },
   INVALID_GALLERY: {
     ar: 'تحقق من صور المعرض وملكيتها وترتيبها.',
     en: 'Check gallery images, ownership and order.',
@@ -62,8 +62,8 @@ export const errorMessages: Record<string, Record<Language, string>> = {
     en: 'Choose an active parent outside this category and its descendants.',
   },
   INVALID_CATEGORIES: {
-    ar: 'تحقق من معرّفات الفئات وتأكد من أنها فعّالة.',
-    en: 'Check that the category IDs are valid and active.',
+    ar: 'تأكد من أن الفئات المحددة ما زالت موجودة وفعّالة.',
+    en: 'Check that the selected categories still exist and are active.',
   },
   INVALID_OFFER: {
     ar: 'تحقق من سعر العرض وتواريخه وسعر المنتج الأساسي.',
@@ -112,7 +112,7 @@ export function resourceCopy(lang: Language) {
         save: 'حفظ',
         saving: 'جارٍ الحفظ…',
         cancel: 'إلغاء',
-        error: 'تعذّر الحفظ. تحقق من الحقول والصلاحيات وإصدار API.',
+        error: 'تعذّر الحفظ. تحقق من الحقول والصلاحيات وأعد المحاولة.',
         previous: 'السابق',
         next: 'التالي',
         page: 'الصفحة',
@@ -131,7 +131,7 @@ export function resourceCopy(lang: Language) {
         save: 'Save',
         saving: 'Saving…',
         cancel: 'Cancel',
-        error: 'Could not save. Check the fields, permissions and API version.',
+        error: 'Could not save. Check the fields and permissions, then try again.',
         previous: 'Previous',
         next: 'Next',
         page: 'Page',

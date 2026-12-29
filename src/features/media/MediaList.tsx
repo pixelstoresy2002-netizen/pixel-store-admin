@@ -1,4 +1,6 @@
 'use client';
+import PaginationControls from '@/components/PaginationControls';
+import { mediaLabel } from '@/lib/media-label';
 import { useCallback, useEffect, useId, useState, useRef } from 'react';
 import Link from 'next/link';
 import { listPage, updateListUrl } from '@/hooks/use-management-route';
@@ -69,9 +71,6 @@ export default function MediaList() {
       {receipt.item && (
         <div role="status" className="rounded-lg border bg-white p-3 text-sm">
           <strong>{lang === 'ar' ? 'تأكّد حفظ الصورة' : 'Image saved'}</strong>
-          <p dir="ltr" className="break-all">
-            {receipt.item.id} · {receipt.item.publicId}
-          </p>
           <p>
             {receipt.item.mimeType} · {receipt.item.sizeBytes} B
           </p>
@@ -100,25 +99,23 @@ export default function MediaList() {
           </button>
         </p>
       )}
+      {!loading && !error && data && <p className="text-sm text-slate-600">{lang === 'ar' ? 'عدد النتائج' : 'Results'}: {data.pagination.total.toLocaleString(lang)}</p>}
       {loading ? (
         <p role="status">{t.loading}</p>
       ) : error || !data ? null : data.items.length ? (
         <ul className="space-y-2">
-          {data.items.map((item) => (
+          {data.items.map((item, index) => (
             <li key={item.id} className="rounded-lg border bg-white p-3 text-sm">
               <div className="mb-2 max-w-48">
                 <SafeImage key={`${item.id}:${item.url}`} url={item.url} alt="" lang={lang} />
               </div>
-              <p className="break-all">{item.publicId}</p>
+              <p className="break-all">{mediaLabel(item.mimeType, (page - 1) * data.pagination.limit + index + 1, lang)}</p>
               <p>
                 <b>{item.status}</b> · {item.mimeType} · {item.sizeBytes} B
               </p>
-              <p dir="ltr" className="break-all">
-                {item.id}
-              </p>
               {safeBannerUrl(item.url) && (
                 <a
-                  aria-label={`${t.open} (${item.id})`}
+                  aria-label={`${t.open} ${mediaLabel(item.mimeType, (page - 1) * data.pagination.limit + index + 1, lang)}`}
                   href={safeBannerUrl(item.url)!}
                   target="_blank"
                   rel="noreferrer noopener"
@@ -134,35 +131,7 @@ export default function MediaList() {
         <p>{t.empty}</p>
       )}
       {!error && !loading && data && pages.show && (
-        <div className="flex gap-3">
-          <button
-            type="button"
-            disabled={!pages.canPrevious}
-            onClick={() => {
-              sequence.current++;
-              setLoading(true);
-              updateListUrl({ page: page - 1 });
-            }}
-            className="rounded border px-3 py-1 disabled:opacity-40"
-          >
-            {t.previous}
-          </button>
-          <span>
-            {t.page} {page}/{pages.lastPage}
-          </span>
-          <button
-            type="button"
-            disabled={!pages.canNext}
-            onClick={() => {
-              sequence.current++;
-              setLoading(true);
-              updateListUrl({ page: page + 1 });
-            }}
-            className="rounded border px-3 py-1 disabled:opacity-40"
-          >
-            {t.next}
-          </button>
-        </div>
+        <PaginationControls page={page} totalPages={pages.lastPage} lang={lang} onPage={next => { sequence.current++; setLoading(true); updateListUrl({ page: next }); }} />
       )}
     </section>
   );

@@ -1,9 +1,12 @@
 'use client';
+import AdminSelect from '@/components/AdminSelect';
+import PaginationControls from '@/components/PaginationControls';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { listPage, updateListUrl } from '@/hooks/use-management-route';
 import { useDashboard } from '@/providers/dashboard';
 import { useManagementRoute } from '@/hooks/use-management-route';
+import { displayDate } from '@/lib/syria-time';
 import { apiRequest } from '@/lib/api';
 import {
   normalizeRequestList,
@@ -93,10 +96,10 @@ export default function RequestList() {
         </label>
         <label className="text-sm font-medium">
           {t.filter}
-          <select
+          <AdminSelect lang={lang}
             value={status}
             onChange={(event) => change({ status: event.target.value })}
-            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+            className="admin-filter mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
           >
             <option value="">{t.all}</option>
             {statuses.map((value) => (
@@ -104,7 +107,7 @@ export default function RequestList() {
                 {labels[value][lang]}
               </option>
             ))}
-          </select>
+          </AdminSelect>
         </label>
       </div>
       <button
@@ -133,7 +136,7 @@ export default function RequestList() {
               <article key={item.id} className="rounded-xl border bg-white p-5">
                 <h2 className="font-bold">{item.productName?.[lang] || item.productName?.ar || '—'}</h2>
                 <p>
-                  {item.productSku} · {new Date(item.createdAt).toLocaleString(lang)} ·{' '}
+                  {displayDate(item.createdAt, lang)} ·{' '}
                   {labels[item.status][lang]}
                 </p>
                 <p>
@@ -151,29 +154,7 @@ export default function RequestList() {
         )
       )}
       {!loading && !error && data && pages.show && (
-        <div className="flex justify-center gap-3">
-          <button
-            type="button"
-            aria-label={t.previous}
-            disabled={!pages.canPrevious}
-            onClick={() => change({ page: page - 1 })}
-            className="rounded border px-3 py-1 disabled:opacity-50"
-          >
-            {lang === 'ar' ? '→' : '←'}
-          </button>
-          <span dir="ltr">
-            {page}/{pages.lastPage}
-          </span>
-          <button
-            type="button"
-            aria-label={t.next}
-            disabled={!pages.canNext}
-            onClick={() => change({ page: page + 1 })}
-            className="rounded border px-3 py-1 disabled:opacity-50"
-          >
-            {lang === 'ar' ? '←' : '→'}
-          </button>
-        </div>
+        <PaginationControls page={page} totalPages={pages.lastPage} lang={lang} onPage={next => change({ page: next })} />
       )}
     </section>
   );

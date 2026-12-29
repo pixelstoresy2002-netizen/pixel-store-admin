@@ -27,6 +27,15 @@ test('return targets allow only supported dashboard routes and scope editor retu
   assert.equal(sectionActive('/products/new', '/'), false);
   assert.equal(sectionActive('/services-other', '/services'), false);
 });
+
+test('linked products return only to supported tag contexts or their product list', () => {
+  const tag = '/taxonomy/use-case-tags/550e8400-e29b-41d4-a716-446655440010/edit?from=%2Ftaxonomy%2Fuse-case-tags%3Fpage%3D2';
+  for (const path of [tag, '/taxonomy/use-case-tags?page=2']) assert.equal(listDestination('/products', path), path);
+  for (const path of ['/taxonomy/use-case-tags/new', '/taxonomy/use-case-tags/no/edit','//external.example/']) {
+    assert.equal(listDestination('/products', path),'/products');
+  }
+  assert.equal(listDestination('/offers',tag),'/offers');
+});
 test('paginated lookup stops on exhaustion, invalid IDs, mismatched page responses and abort', async () => {
   const id = '550e8400-e29b-41d4-a716-446655440010',
     controller = new AbortController();

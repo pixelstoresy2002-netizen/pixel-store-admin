@@ -1,7 +1,11 @@
 'use client';
+import AdminSelect from '@/components/AdminSelect';
+import PaginationControls from '@/components/PaginationControls';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PackagePlus } from 'lucide-react';
+import { PackagePlus, Pencil } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { productLabel } from './ProductReferences';
 import { useDashboard } from '@/providers/dashboard';
 import { listPage, useManagementRoute } from '@/hooks/use-management-route';
 import { updateListUrl } from '@/hooks/use-management-route';
@@ -20,12 +24,12 @@ import { localizedProductError, stockLabel } from '@/lib/product-localization';
 export default function ProductList() {
   const { lang } = useDashboard();
   const route = useManagementRoute('/products');
+  const router = useRouter();
   const filters = useMemo(() => readProductFilters(route.params), [route.params]);
   const page = listPage(route.params.get('page'));
   const [data, setData] = useState<ProductResponse>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
-  const [requestId, setRequestId] = useState('');
   const requestRef = useRef(0);
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -43,7 +47,6 @@ export default function ProductList() {
           return;
         }
         setData(response.data);
-        setRequestId(response.requestId || '');
       } catch (reason) {
         if (
           request === requestRef.current &&
@@ -91,8 +94,13 @@ export default function ProductList() {
           <p className="text-sm text-slate-500">
             {lang === 'ar' ? 'عدد النتائج' : 'Results'}:{' '}
             {!loading && !error && data
-              ? new Intl.NumberFormat(lang === 'ar' ? 'ar' : 'en-US').format(data.pagination.total)
+              ? data.pagination.total.toLocaleString(lang)
               : '—'}
+            {!loading && !error && data && data.items.length > 0 && (
+              <> · {lang === 'ar' ? 'المعروض' : 'Showing'}{' '}
+                <bdi>{((page - 1) * data.pagination.limit + 1).toLocaleString(lang)}–{((page - 1) * data.pagination.limit + data.items.length).toLocaleString(lang)}</bdi>
+              </>
+            )}
           </p>
         </div>
         <Link
@@ -112,24 +120,19 @@ export default function ProductList() {
           </button>
         </div>
       )}
-      {requestId && !loading && !error && (
-        <p className="text-xs text-slate-400">
-          {lang === 'ar' ? 'معرّف الطلب' : 'Request ID'}: <span dir="ltr">{requestId}</span>
-        </p>
-      )}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Field label={lang === 'ar' ? 'البحث' : 'Search'}>
           <input
             maxLength={120}
             value={filters.search}
             onChange={(event) => updateFilter('search', event.target.value)}
-            placeholder={lang === 'ar' ? 'الاسم أو SKU' : 'Name or SKU'}
+            placeholder={lang === 'ar' ? 'اسم المنتج' : 'Product name'}
             className={inputClass}
           />
         </Field>
         <Field label={lang === 'ar' ? 'الفئة' : 'Category'}>
-          <select
-            className={inputClass}
+          <AdminSelect lang={lang}
+            className={`${inputClass} admin-filter`}
             value={filters.categoryId}
             onChange={(event) => updateFilter('categoryId', event.target.value)}
           >
@@ -139,11 +142,11 @@ export default function ProductList() {
                 {categoryLabel(item, references.categories, lang)}
               </option>
             ))}
-          </select>
+          </AdminSelect>
         </Field>
         <Field label={lang === 'ar' ? 'العلامة' : 'Brand'}>
-          <select
-            className={inputClass}
+          <AdminSelect lang={lang}
+            className={`${inputClass} admin-filter`}
             value={filters.brandId}
             onChange={(event) => updateFilter('brandId', event.target.value)}
           >
@@ -153,11 +156,11 @@ export default function ProductList() {
                 {item.name}
               </option>
             ))}
-          </select>
+          </AdminSelect>
         </Field>
         <Field label={lang === 'ar' ? 'الحالة' : 'Condition'}>
-          <select
-            className={inputClass}
+          <AdminSelect lang={lang}
+            className={`${inputClass} admin-filter`}
             value={filters.condition}
             onChange={(event) =>
               updateFilter('condition', event.target.value as ProductListFilters['condition'])
@@ -166,23 +169,23 @@ export default function ProductList() {
             <option value="">{lang === 'ar' ? 'الكل' : 'All'}</option>
             <option value="NEW">{lang === 'ar' ? 'جديد' : 'New'}</option>
             <option value="USED">{lang === 'ar' ? 'مستعمل' : 'Used'}</option>
-          </select>
+          </AdminSelect>
         </Field>
         <Field label={lang === 'ar' ? 'الظهور' : 'Visibility'}>
-          <select
-            className={inputClass}
+          <AdminSelect lang={lang}
+            className={`${inputClass} admin-filter`}
             value={filters.active}
             onChange={(event) => updateFilter('active', event.target.value as ProductListFilters['active'])}
           >
             <option value="">{lang === 'ar' ? 'الكل' : 'All'}</option>
             <option value="true">{lang === 'ar' ? 'ظاهر' : 'Visible'}</option>
             <option value="false">{lang === 'ar' ? 'مخفي' : 'Hidden'}</option>
-          </select>
+          </AdminSelect>
         </Field>
         <div className="grid grid-cols-2 gap-2">
           <Field label={lang === 'ar' ? 'الترتيب حسب' : 'Sort by'}>
-            <select
-              className={inputClass}
+            <AdminSelect lang={lang}
+              className={`${inputClass} admin-filter`}
               value={filters.sort}
               onChange={(event) => updateFilter('sort', event.target.value as ProductListFilters['sort'])}
             >
@@ -190,18 +193,19 @@ export default function ProductList() {
               <option value="createdAt">{lang === 'ar' ? 'تاريخ الإنشاء' : 'Created'}</option>
               <option value="priceUsd">{lang === 'ar' ? 'السعر' : 'Price'}</option>
               <option value="name">{lang === 'ar' ? 'الاسم' : 'Name'}</option>
-              <option value="sku">SKU</option>
-            </select>
+              {filters.sort === 'sku' && <option value="sku">{lang === 'ar' ? 'الترتيب المحفوظ' : 'Saved order'}</option>}
+
+            </AdminSelect>
           </Field>
           <Field label={lang === 'ar' ? 'الاتجاه' : 'Order'}>
-            <select
-              className={inputClass}
+            <AdminSelect lang={lang}
+              className={`${inputClass} admin-filter`}
               value={filters.order}
               onChange={(event) => updateFilter('order', event.target.value as ProductListFilters['order'])}
             >
               <option value="desc">{lang === 'ar' ? 'تنازلي' : 'Descending'}</option>
               <option value="asc">{lang === 'ar' ? 'تصاعدي' : 'Ascending'}</option>
-            </select>
+            </AdminSelect>
           </Field>
         </div>
       </div>
@@ -233,7 +237,7 @@ export default function ProductList() {
             <table className="w-full min-w-[600px] text-sm">
               <thead className="bg-slate-50 text-slate-600">
                 <tr>
-                  <th className="p-3 text-start">SKU</th>
+
                   <th className="p-3 text-start">{lang === 'ar' ? 'المنتج' : 'Product'}</th>
                   <th className="p-3 text-start">{lang === 'ar' ? 'السعر' : 'Price'}</th>
                   <th className="p-3 text-start">{lang === 'ar' ? 'الحالة' : 'Status'}</th>
@@ -241,13 +245,19 @@ export default function ProductList() {
                 </tr>
               </thead>
               <tbody>
-                {data.items.map((product) => (
-                  <tr key={product.id} className="border-t border-slate-100">
-                    <td className="p-3 font-mono text-xs">
-                      <span dir="ltr">{product.sku}</span>
-                    </td>
+                {data.items.map((product) => {
+                  const href = route.link(product.id + '/edit');
+                  const name = productLabel(product, lang);
+                  const editLabel = (lang === 'ar' ? 'تعديل ' : 'Edit ') + name;
+                  return <tr key={product.id} className="product-row border-t border-slate-100"
+                    onClick={event => {
+                      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
+                          (event.target as Element).closest('a,button,input,select,textarea,label,[role="button"],[contenteditable="true"]') ||
+                          window.getSelection()?.toString()) return;
+                      router.push(href);
+                    }}>
                     <td className="p-3">
-                      <b>{product.name[lang]}</b>
+                      <Link prefetch={false} href={href} className="font-bold hover:underline"><bdi>{name}</bdi></Link>
                       <p className="text-xs text-slate-500">
                         {product.category.name[lang]} · {product.brand.name}
                       </p>
@@ -280,19 +290,16 @@ export default function ProductList() {
                     <td className="p-3">
                       <Link
                         prefetch={false}
-                        href={route.link(product.id + '/edit')}
-                        aria-label={
-                          lang === 'ar'
-                            ? `تعديل ${product.name.ar} (${product.sku})`
-                            : `Edit ${product.name.en} (${product.sku})`
-                        }
-                        className="font-bold text-[#d75b24] underline disabled:opacity-40"
+                        href={href}
+                        aria-label={editLabel}
+                        title={editLabel}
+                        className="inline-flex size-11 items-center justify-center rounded text-[#a34619]"
                       >
-                        {lang === 'ar' ? 'تعديل' : 'Edit'}
+                        <Pencil aria-hidden="true" className="size-4" />
                       </Link>
                     </td>
-                  </tr>
-                ))}
+                  </tr>;
+                })}
               </tbody>
             </table>
             {!data.items.length && (
@@ -304,27 +311,7 @@ export default function ProductList() {
         )
       )}
       {!loading && !error && data && pages.show && (
-        <div className="flex justify-center gap-3">
-          <button
-            aria-label={lang === 'ar' ? 'الصفحة السابقة' : 'Previous page'}
-            disabled={!pages.canPrevious}
-            onClick={() => changePage(page - 1)}
-            className="rounded border px-3 py-1"
-          >
-            {lang === 'ar' ? '→' : '←'}
-          </button>
-          <span dir="ltr">
-            {page}/{pages.lastPage}
-          </span>
-          <button
-            aria-label={lang === 'ar' ? 'الصفحة التالية' : 'Next page'}
-            disabled={!pages.canNext}
-            onClick={() => changePage(page + 1)}
-            className="rounded border px-3 py-1"
-          >
-            {lang === 'ar' ? '←' : '→'}
-          </button>
-        </div>
+        <PaginationControls page={page} totalPages={pages.lastPage} lang={lang} onPage={changePage} />
       )}
     </section>
   );

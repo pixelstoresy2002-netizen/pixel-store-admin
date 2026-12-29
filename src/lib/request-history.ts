@@ -1,3 +1,4 @@
+import { managementPageSize } from './pagination.ts';
 import type { AdminCustomerRequest, Language, Pagination } from '../types/api.ts';
 import { isApiDateTime } from './api-date-time.ts';
 import { queryString } from './api.ts';
@@ -82,7 +83,7 @@ export function buildRequestUpdatePayload(
 }
 
 export function requestListQuery(page: number, search: string, status: AdminCustomerRequest['status'] | ''): string {
-  return queryString({ page, limit: 20, q: search.trim() || undefined, status: status || undefined });
+  return queryString({ page, limit: managementPageSize, q: search.trim() || undefined, status: status || undefined });
 }
 
 export function hasRequestFilters(search: string, status: AdminCustomerRequest['status'] | ''): boolean {

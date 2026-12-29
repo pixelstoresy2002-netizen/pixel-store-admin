@@ -1,8 +1,9 @@
+import { laptopFieldFor } from './product-specifications.ts';
+import { creationSlug } from './creation-slug.ts';
 import type { AdminProduct, StockStatus } from '../types/api.ts';
 import { hydrateGallery, serializeGallery, type GalleryDraft, type GalleryItem } from './gallery.ts';
 
 const MAX_CENTS = 100_000_000n;
-const SKU = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const normalizeValue = (value: string) => value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase('en-US');
@@ -36,8 +37,7 @@ export type AttributeDraft = {
   nameAr: string; nameEn: string; valueAr: string; valueEn: string;
 };
 export type ProductDraft = {
-  sku: string; slug: string; nameAr: string; nameEn: string; descriptionAr: string; descriptionEn: string;
-  clearNameEn: boolean; clearDescriptionEn: boolean;
+  slugSeed?: string; slug: string; nameAr: string; nameEn: string; descriptionAr: string; descriptionEn: string;
   priceUsd: string; categoryId: string; brandId: string; condition: 'NEW' | 'USED';
   stockStatus: StockStatus; isActive: boolean; variantsEnabled: boolean; axisName: string;
   variants: VariantDraft[];
@@ -73,7 +73,7 @@ export type ProductPatchPayload = {
 };
 
 export function emptyProductDraft(): ProductDraft {
-  return { sku: '', slug: '', nameAr: '', nameEn: '', descriptionAr: '', descriptionEn: '', clearNameEn: false, clearDescriptionEn: false, priceUsd: '',
+  return { slugSeed: crypto.randomUUID(), slug: '', nameAr: '', nameEn: '', descriptionAr: '', descriptionEn: '', priceUsd: '',
     categoryId: '', brandId: '', condition: 'NEW', stockStatus: 'IN_STOCK', isActive: true,
     variantsEnabled: false, axisName: '', variants: [], attributes: [], attributeCreateMissing: false };
 }
@@ -104,12 +104,11 @@ export function attributeSourceStatus(product: AdminProduct): 'ready' | 'unavail
 
 export function draftFromProduct(product: AdminProduct): ProductDraft {
   return {
-    sku: product.sku, slug: product.slug, nameAr: product.name.ar,
-    // The Admin DTO falls back to Arabic; equality cannot establish a stored translation.
-    nameEn: product.name.en === product.name.ar ? '' : product.name.en,
+    slug: product.slug, nameAr: product.name.ar,
+    nameEn: product.name.en,
     descriptionAr: product.description.ar,
-    descriptionEn: product.description.en === product.description.ar ? '' : product.description.en,
-    clearNameEn: false, clearDescriptionEn: false,
+    descriptionEn: product.description.en,
+
     priceUsd: formatUsdCents(product.priceUsdCents), categoryId: product.category.id,
     brandId: product.brand.id, condition: product.condition, stockStatus: product.stockStatus,
     isActive: product.isActive, variantsEnabled: product.variants?.enabled ?? false,
@@ -138,25 +137,17 @@ function optional(value: string, name: string, max: number): string | undefined 
   if (trimmed.length > max) throw new ProductEditorError(`${name} must be at most ${max} characters.`);
   return trimmed || undefined;
 }
-function identity(draft: ProductDraft, existingSku?: string) {
-  const slug = required(draft.slug, 'Slug', 120);
-  if (!SLUG.test(slug)) throw new ProductEditorError('Slug must use lowercase letters, numbers, and single hyphens.');
-  if (existingSku !== undefined && draft.sku === existingSku) return { slug, sku: existingSku };
-  const sku = optional(draft.sku, 'SKU', 100);
-  if (sku && !SKU.test(sku)) throw new ProductEditorError('SKU must start with a letter or number and use only letters, numbers, hyphens, or underscores.');
-  return { slug, sku };
-}
-
 export function buildCreatePayload(draft: ProductDraft): ProductCreatePayload {
-  const { slug, sku } = identity(draft);
   const nameAr = required(draft.nameAr, 'Arabic name', 200);
   const nameEn = optional(draft.nameEn, 'English name', 200);
   const descriptionAr = optional(draft.descriptionAr, 'Arabic description', 10_000);
   const descriptionEn = optional(draft.descriptionEn, 'English description', 10_000);
   if (!draft.categoryId || !draft.brandId) throw new ProductEditorError('Select a category and brand.');
+  const slug = draft.slug || creationSlug(nameEn || nameAr, required(draft.slugSeed ?? '', 'Draft key', 36));
+  if (slug.length > 120 || !SLUG.test(slug)) throw new ProductEditorError('Invalid product link.');
   return { slug, nameAr, priceUsdCents: parseUsdCents(draft.priceUsd),
     categoryId: draft.categoryId, brandId: draft.brandId,
-    ...(sku ? { sku } : {}), ...(nameEn ? { nameEn } : {}),
+    ...(nameEn ? { nameEn } : {}),
     ...(descriptionAr ? { descriptionAr } : {}), ...(descriptionEn ? { descriptionEn } : {}) };
 }
 
@@ -199,6 +190,8 @@ export function buildAttributeConfiguration(product: AdminProduct, draft: Produc
     const valueAr = required(attribute.valueAr, 'Arabic attribute value', 160).replace(/\s+/gu, ' ');
     const nameEn = optional(attribute.nameEn, 'English attribute name', 80);
     const valueEn = optional(attribute.valueEn, 'English attribute value', 160);
+    const deviceKey = laptopFieldFor(nameAr, nameEn ?? '');
+    if (deviceKey && draft.laptopSpecs?.[deviceKey] && !(original && product.laptopSpecs?.[deviceKey])) throw new ProductEditorError('This specification already has a device field. Edit or clear the existing value first.');
     const normalizedName = normalizeAttribute(nameAr);
     if (seenNames.has(normalizedName)) throw new ProductEditorError(`Duplicate attribute name: ${nameAr}. Each product can use a definition once.`);
     seenNames.add(normalizedName);
@@ -235,21 +228,15 @@ function attributesChanged(product: AdminProduct, draft: ProductDraft): boolean 
 
 export function buildPatchPayload(product: AdminProduct, draft: ProductDraft): ProductPatchPayload | null {
   const patch: ProductPatchPayload = { id: product.id, expectedUpdatedAt: product.updatedAt };
-  const { slug, sku } = identity(draft, product.sku);
-  if (!sku) throw new ProductEditorError('An existing SKU cannot be cleared. Leave its value unchanged or enter a valid replacement.');
   const nameAr = required(draft.nameAr, 'Arabic name', 200);
   const descriptionAr = draft.descriptionAr === product.description.ar ? product.description.ar : required(draft.descriptionAr, 'Arabic description', 10_000);
   const nameEn = optional(draft.nameEn, 'English name', 200);
   const descriptionEn = optional(draft.descriptionEn, 'English description', 10_000);
-  if (slug !== product.slug) patch.slug = slug;
-  if (sku && sku !== product.sku) patch.sku = sku;
   if (nameAr !== product.name.ar) patch.nameAr = nameAr;
   if (descriptionAr !== product.description.ar) patch.descriptionAr = descriptionAr;
-  // Equal Arabic/English DTO values may be fallback or a real translation. Omission preserves either.
-  const originalNameEn = product.name.en === product.name.ar ? '' : product.name.en;
-  const originalDescriptionEn = product.description.en === product.description.ar ? '' : product.description.en;
-  if (draft.clearNameEn || (nameEn ?? '') !== originalNameEn) patch.nameEn = draft.clearNameEn ? null : nameEn ?? null;
-  if (draft.clearDescriptionEn || (descriptionEn ?? '') !== originalDescriptionEn) patch.descriptionEn = draft.clearDescriptionEn ? null : descriptionEn ?? null;
+  // English reads may contain Arabic fallback text. Only an edited field is written.
+  if ((nameEn ?? '') !== product.name.en) patch.nameEn = nameEn ?? null;
+  if ((descriptionEn ?? '') !== product.description.en) patch.descriptionEn = descriptionEn ?? null;
   if (draft.condition !== product.condition) patch.condition = draft.condition;
   if (draft.stockStatus !== product.stockStatus && !draft.variantsEnabled) patch.stockStatus = draft.stockStatus;
   const priceUsdCents = parseUsdCents(draft.priceUsd);
@@ -291,7 +278,6 @@ export function buildPatchPayload(product: AdminProduct, draft: ProductDraft): P
   if (JSON.stringify(draft.merchandising) !== JSON.stringify(originalDraft.merchandising)) {
     if (!originalDraft.merchandising || !draft.merchandising) throw new ProductEditorError('The product merchandising data could not be verified.');
     for (const key of ['isFeatured', 'isBestSeller', 'isNewArrival'] as const) if (draft.merchandising[key] !== originalDraft.merchandising[key]) patch[key] = draft.merchandising[key];
-    if (draft.merchandising.sortOrder !== originalDraft.merchandising.sortOrder) { if (!/^\d+$/.test(draft.merchandising.sortOrder) || Number(draft.merchandising.sortOrder) > 10000) throw new ProductEditorError('The product sort order must be from 0 to 10000.'); patch.sortOrder = Number(draft.merchandising.sortOrder); }
   }
   if (JSON.stringify(draft.laptopSpecs) !== JSON.stringify(originalDraft.laptopSpecs)) {
     if (originalDraft.laptopSpecs === undefined || draft.laptopSpecs === undefined) throw new ProductEditorError('The laptop specifications could not be verified.');
@@ -308,12 +294,12 @@ export function productErrorMessage(error: unknown): string {
     VALIDATION_ERROR: 'The API rejected the product fields. Check required names, attributes, identifiers, prices, and whether the new API is deployed.',
     INVALID_VARIANT: 'The API rejected variant values or IDs. Refresh the product and check for duplicates.',
     INVALID_VARIANT_IMAGE: 'The selected variant image no longer belongs to this product. Refresh and choose another image.',
-    INVALID_ATTRIBUTE: 'The API rejected the attributes. Refresh the product and review the returned error before retrying.',
+    INVALID_ATTRIBUTE: 'Check for duplicate specification names and conflicting English translations before retrying.',
     INVALID_TAG: 'Choose active use-case tags and check the selected associations.',
     INVALID_REFERENCE: 'The category or brand is missing or inactive. Refresh the list and choose an active one.',
     PRODUCT_OFFER_PRICE_CONFLICT: 'The product price must exceed its enabled offer price.',
     GALLERY_VARIANT_CONFLICT: 'A variant still uses this image. Change its image before removing it from the gallery.',
-    PRODUCT_CONFLICT: 'This product changed, or its SKU/slug is already used. Refresh before retrying.',
+    PRODUCT_CONFLICT: 'Product details conflict with an existing record. Refresh before retrying.',
     VARIANT_DISABLE_CONFLICT: 'Archive every active variant before disabling the axis.',
     VARIANT_OFFER_CONFLICT: 'This product has an enabled offer. Disable the offer before enabling variants.',
     VARIANT_PUBLIC_RELEASE_REQUIRED: 'Variant-enabled products must stay hidden until the backend publication release.',
@@ -351,7 +337,7 @@ export async function saveProductDraft(
     return mutate(method, payload);
   }
   try {
-    if (!current && draft.attributes.length) throw new ProductEditorError('Create the basic product first. Structured attributes are supported only by a later product PATCH.');
+    if (!current && (draft.attributes.length || Object.values(draft.laptopSpecs ?? {}).some(Boolean))) throw new ProductEditorError('Specifications can only be saved on an existing product. Your draft is still here.');
     if (!current && draft.variantsEnabled) {
       if (draft.isActive) throw new ProductEditorError('New variant products must be created hidden.');
       if (draft.variants.some((variant) => variant.id || variant.imageId)) throw new ProductEditorError('Initial variants cannot include IDs or images.');
@@ -364,12 +350,14 @@ export async function saveProductDraft(
       return await write('POST', payload);
     }
     if (!current) {
+      if (!draft.isActive || draft.condition !== 'NEW' || draft.stockStatus !== 'IN_STOCK') {
+        throw new ProductEditorError('Visibility, condition and product stock can only be changed after creation.');
+      }
       current = await write('POST', buildCreatePayload(draft));
       created = true;
-      // Creation has already persisted identity, translations and associations.
-      // Only these three simple-product controls are applied by a follow-up PATCH.
-      draft = { ...draftFromProduct(current), condition: draft.condition, stockStatus: draft.stockStatus, isActive: draft.isActive };
+      draft = draftFromProduct(current);
       onProgress(current, draft);
+      return current;
     }
     const patch = buildPatchPayload(current, draft);
     if (patch) current = await write('PATCH', patch);

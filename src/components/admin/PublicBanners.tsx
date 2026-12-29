@@ -24,7 +24,6 @@ function BannerCard({ banner, lang }: { banner: PublicBanner; lang: Language }) 
     {subtitle && <p className="mt-3 whitespace-pre-wrap break-words text-sm"><span className="font-semibold">{t.subtitle}: </span><span dir="auto">{subtitle}</span></p>}
     <p className="mt-3 break-all text-sm"><span className="font-semibold">{t.destination}: </span>{destination ? <a href={destination} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" className="text-[#8e4deb] underline"><span dir="auto">{destinationLabel || destination}</span></a> : banner.destinationUrl ? <span>{t.unsafeDestination}: <span dir="auto">{banner.destinationUrl}</span></span> : t.noDestination}</p>
     {destination && destinationLabel && <p dir="ltr" className="mt-1 break-all text-xs text-slate-500">{banner.destinationUrl}</p>}
-    <p className="mt-2 break-all text-xs text-slate-500">{t.id}: <span dir="ltr">{banner.id}</span></p>
   </article>;
 }
 

@@ -4,7 +4,7 @@ import { ApiError } from './api.ts';
 import { SUPPORTED_MVP_COMMIT } from './backend-version.ts';
 import { normalizeAdminSettings, saveAdminSettings, settingsDraft, settingsPatch } from './admin-settings.ts';
 import { completeUpload, fetchMedia, normalizeMedia, prepareUpload, rememberUpload, uploadMedia, validateImage } from './admin-media.ts';
-import { fetchResource, normalizeResourceList, resourceDraft, resourcePayload, ResourceMutationUncertain, saveResource } from './admin-resources.ts';
+import { fetchResource, resourceFields, resourceQuery, normalizeResourceList, resourceDraft, resourcePayload, ResourceMutationUncertain, saveResource } from './admin-resources.ts';
 import { hydrateGallery, serializeGallery } from './gallery.ts';
 import { hydrateServiceContent, serializeServiceContent } from './service-content.ts';
 
@@ -14,6 +14,22 @@ const date = '2026-12-26T00:00:00Z';
 const pagination = { page: 1, limit: 20, total: 1, totalPages: 1 };
 const category = { id, slug: 'devices', nameAr: 'أجهزة', nameEn: 'Devices', parentId: null, isActive: true, sortOrder: 0, createdAt: date, updatedAt: date, _count: { products: 0, children: 0 } };
 const settings = { id, createdAt: date, updatedAt: date, storeNameAr: 'متجر', storeNameEn: 'Store', storeDescriptionAr: null, storeDescriptionEn: 'Text', usdToSypRate: 100, phone: null, whatsapp: null, email: null, addressAr: null, addressEn: null, facebook: null, instagram: null };
+
+test('resource forms share writable fields and defer record order to the server', () => {
+  const names = { categories: 'nameAr', brands: 'name', 'use-case-tags': 'nameAr', offers: 'titleAr', banners: 'titleAr', services: 'nameAr' } as const;
+  const fields = { name: 'Example', nameAr: 'مثال', nameEn: 'Example', titleAr: 'عرض', titleEn: 'Offer', kind: 'HERO',
+    productId: id, mediaId: id2, priceUsdCents: '1000', startsAt: '2027-01-01T00:00:00Z', endsAt: '2027-01-02T00:00:00Z',
+    descriptionAr: 'وصف', descriptionEn: 'Description', sortOrder: '0' };
+  for (const kind of Object.keys(names) as Array<keyof typeof names>) {
+    assert.deepEqual(resourceFields[kind].filter(field => field.createOnly).map(field => field.key), kind === 'offers' ? ['productId'] : []);
+    assert.ok(resourceFields[kind].every(field => field.key !== 'sortOrder'));
+    const post = resourcePayload(kind, { ...resourceDraft(kind), ...fields })!;
+    assert.ok(!Object.hasOwn(post, 'sortOrder'));
+    const item = { ...post, id, updatedAt: date, sortOrder: 37 };
+    const patch = resourcePayload(kind, { ...resourceDraft(kind, item), [names[kind]]: 'Updated', sortOrder: '0' }, item);
+    assert.deepEqual(patch, { id, expectedUpdatedAt: date, [names[kind]]: 'Updated' });
+  }
+});
 
 test('taxonomy responses and payloads preserve IDs, version, and omitted associations', () => {
   assert.equal(normalizeResourceList('categories', { kind: 'categories', items: [category], pagination }).items[0].id, id);
@@ -29,15 +45,32 @@ test('taxonomy responses and payloads preserve IDs, version, and omitted associa
   newTag.categoryIds = `${id},${id}`; assert.throws(() => resourcePayload('use-case-tags', newTag));
 });
 
+test('taxonomy and service creation derives a stable slug per draft and never renames existing URLs', () => {
+  for (const kind of ['categories','brands','use-case-tags','services'] as const) {
+    const fields = kind === 'brands' ? { name:'علامة عربية' } : {
+      nameAr:'خدمة عربية', nameEn:'Example', descriptionAr:'وصف', descriptionEn:'Description' };
+    const draft = Object.assign(resourceDraft(kind), fields);
+    const payload = resourcePayload(kind,draft)!;
+    assert.match(String(payload.slug), /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+    assert.equal(resourcePayload(kind,draft)!.slug, payload.slug);
+    assert.notEqual(resourcePayload(kind,Object.assign(resourceDraft(kind),fields))!.slug,payload.slug);
+    assert.ok(!('__slugSeed' in payload));
+    const item = {...payload,id,slug:'published-link',updatedAt:date};
+    const field = kind === 'brands' ? 'name' : 'nameAr';
+    assert.deepEqual(resourcePayload(kind,{...resourceDraft(kind,item),[field]:'اسم جديد',slug:'ignored'},item),
+      {id,expectedUpdatedAt:date,[field]:'اسم جديد'});
+  }
+});
+
 test('offer, banner and service payloads use only documented fields and validate required input', () => {
   const offer = resourceDraft('offers'); Object.assign(offer, { productId: id, titleAr: 'عرض', titleEn: 'Offer', priceUsdCents: '1234', startsAt: '2027-01-01T00:00:00Z', endsAt: '2027-01-02T00:00:00Z' });
-  assert.deepEqual(resourcePayload('offers', offer), { productId: id, titleAr: 'عرض', titleEn: 'Offer', priceUsdCents: 1234, startsAt: '2027-01-01T00:00:00Z', endsAt: '2027-01-02T00:00:00Z' });
+  assert.deepEqual(resourcePayload('offers', offer), { isEnabled: false, isExclusive: false, productId: id, titleAr: 'عرض', titleEn: 'Offer', priceUsdCents: 1234, startsAt: '2027-01-01T00:00:00Z', endsAt: '2027-01-02T00:00:00Z' });
   offer.endsAt = '2026-01-01T00:00:00Z'; assert.throws(() => resourcePayload('offers', offer));
   const banner = resourceDraft('banners'); Object.assign(banner, { kind: 'HERO', titleAr: 'عنوان', titleEn: 'Title', mediaId: id, destinationUrl: '/offers' });
-  assert.deepEqual(resourcePayload('banners', banner), { kind: 'HERO', titleAr: 'عنوان', titleEn: 'Title', mediaId: id, destinationUrl: '/offers' });
+  assert.deepEqual(resourcePayload('banners', banner), { isActive: false, kind: 'HERO', titleAr: 'عنوان', titleEn: 'Title', mediaId: id, destinationUrl: '/offers' });
   banner.destinationUrl = 'https://example.com'; assert.throws(() => resourcePayload('banners', banner));
   const service = resourceDraft('services'); Object.assign(service, { slug: 'repair', nameAr: 'صيانة', nameEn: 'Repair', descriptionAr: 'وصف', descriptionEn: 'Description' });
-  assert.deepEqual(resourcePayload('services', service), { slug: 'repair', nameAr: 'صيانة', nameEn: 'Repair', descriptionAr: 'وصف', descriptionEn: 'Description' });
+  assert.deepEqual(resourcePayload('services', service), { isActive: false, isFeatured: false, slug: 'repair', nameAr: 'صيانة', nameEn: 'Repair', descriptionAr: 'وصف', descriptionEn: 'Description' });
 });
 
 test('resource writes verify the configured release first and never retry a mutation', async (context) => {
@@ -198,7 +231,7 @@ test('taxonomy associations detach explicitly, preserve unchanged sets and rejec
   const draft = resourceDraft('categories', child);
   assert.deepEqual(resourcePayload('categories', { ...draft, parentId: '' }, child), { id, expectedUpdatedAt: date, parentId: null });
   assert.throws(() => resourcePayload('categories', { ...draft, parentId: id }, child), /parentId/);
-  assert.throws(() => resourcePayload('categories', { ...draft, sortOrder: '' }, child), /sortOrder/);
+  assert.equal(resourcePayload('categories', { ...draft, sortOrder: '' }, child), null);
   const tag = { ...category, categoryIds: [id, id2] };
   const tags = resourceDraft('use-case-tags', tag);
   assert.equal(resourcePayload('use-case-tags', { ...tags, categoryIds: [id2, id].join(', ') }, tag), null);
@@ -275,7 +308,7 @@ test('offer creation uses a single credentialed POST and propagates server-side 
     assert.equal(init?.credentials, 'include');
     assert.equal(init?.method, 'POST');
     const payload = JSON.parse(String(init?.body));
-    assert.deepEqual(payload, { productId: id2, titleAr: 'عرض', titleEn: 'Offer', priceUsdCents: 199, startsAt: draft.startsAt, endsAt: draft.endsAt });
+    assert.deepEqual(payload, { isEnabled: false, isExclusive: false, productId: id2, titleAr: 'عرض', titleEn: 'Offer', priceUsdCents: 199, startsAt: draft.startsAt, endsAt: draft.endsAt });
     if (code) return new Response(JSON.stringify({ error: { code, message: 'Rejected' } }), { status: code === 'INVALID_OFFER' ? 400 : 409 });
     return new Response(JSON.stringify({ data: { item: { ...payload, id, descriptionAr: null, descriptionEn: null, isEnabled: false,
       isExclusive: false, state: 'DISABLED', sortOrder: 0, createdAt: date, updatedAt: date } } }), { status: 201 });
@@ -287,13 +320,13 @@ test('offer creation uses a single credentialed POST and propagates server-side 
   assert.equal(writes, 4);
 });
 
-test('banner metadata and lifecycle edits preserve the current image, and blank ordering is not a successful edit', () => {
+test('banner metadata and lifecycle edits preserve the current image, and obsolete order inputs never change the stored order', () => {
   const item = { id, updatedAt: date, imagePublicId: 'existing/banner', isActive: true, sortOrder: 5 };
   const draft = resourceDraft('banners', item);
   assert.deepEqual(resourcePayload('banners', { ...draft, isActive: false, destinationUrl: '/services' }, item),
     { id, expectedUpdatedAt: date, isActive: false, destinationUrl: '/services' });
   for (const kind of ['offers', 'banners', 'services'] as const) {
-    assert.throws(() => resourcePayload(kind, { ...resourceDraft(kind, item), sortOrder: '' }, item), /sortOrder/);
+    assert.equal(resourcePayload(kind, { ...resourceDraft(kind, item), sortOrder: '0' }, item), null);
   }
 });
 
@@ -321,4 +354,21 @@ test('banner save retains an uncertain outcome for incomplete receipts and misma
       (e: unknown) => e instanceof ResourceMutationUncertain && e.requestId === 'trace');
   }
   assert.equal(writes, 2);
+});
+
+test('resource and media management lists request ten records and preserve independent picker limits', async context => {
+  for (const kind of ['categories','brands','use-case-tags','offers','banners','services'] as const) {
+    const params=new URLSearchParams(resourceQuery(kind,2));
+    assert.equal(params.get('limit'),'10');
+    assert.equal(params.get('page'),'2');
+  }
+  const limits: string[]=[];
+  context.mock.method(globalThis,'fetch',async (url: RequestInfo | URL)=>{
+    const params=new URL(String(url)).searchParams;
+    limits.push(params.get('limit')!);
+    return new Response(JSON.stringify({data:{items:[],pagination:{page:1,total:0,totalPages:0,limit:Number(params.get('limit'))}}}));
+  });
+  await fetchMedia(1);
+  await fetchMedia(1,undefined,20);
+  assert.deepEqual(limits,['10','20']);
 });
