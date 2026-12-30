@@ -1,4 +1,5 @@
-export const managementPageSize = 10;
+export const managementPageSize = 7;
+export const selectorPageSize = 5;
 
 /** Keep a route back to earlier pages even when the result set shrinks. */
 export function paginationState(page: number, totalPages: number) {

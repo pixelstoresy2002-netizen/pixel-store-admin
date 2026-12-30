@@ -52,7 +52,7 @@ test('read-only references offer retry and pagination without modifying the draf
   assert.ok(renderer.root.findAllByType('p').some((node) => node.children.includes('No matching specifications.')));
   assert.equal(changes, 0);
   assert.deepEqual(calls.map((call) => call.method), [undefined, undefined, undefined]);
-  assert.match(calls[2].url, /page=2&limit=50$/);
+  assert.match(calls[2].url, /page=2&limit=5$/);
   await act(async () => { renderer.unmount(); });
 });
 

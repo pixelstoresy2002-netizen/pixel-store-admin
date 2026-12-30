@@ -1,3 +1,4 @@
+import { selectorPageSize } from './pagination.ts';
 import { apiRequest } from './api.ts';
 import type { Pagination } from '../types/api.ts';
 
@@ -24,6 +25,6 @@ export function normalizeAttributeReferences(value: unknown): AttributeReference
 
 export async function fetchAttributeReferences(page: number, signal?: AbortSignal): Promise<AttributeReferences> {
   if (!Number.isSafeInteger(page) || page < 1 || page > 10000) throw new InvalidAttributeReferences('Invalid attribute reference page');
-  const response = await apiRequest<unknown>(`/api/admin/attributes?page=${page}&limit=50`, {}, signal);
+  const response = await apiRequest<unknown>(`/api/admin/attributes?page=${page}&limit=${selectorPageSize}`, {}, signal);
   return normalizeAttributeReferences(response.data);
 }

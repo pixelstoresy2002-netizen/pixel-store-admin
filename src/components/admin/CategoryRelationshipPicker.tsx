@@ -1,5 +1,6 @@
 'use client';
 
+import { selectorPageSize } from '@/lib/pagination';
 import PaginationControls from '@/components/PaginationControls';
 import { useEffect, useId, useState } from 'react';
 import { fetchResource, type ResourceList } from '@/lib/admin-resources';
@@ -29,7 +30,7 @@ export default function CategoryRelationshipPicker({ lang, multiple, selected, c
     if (!open) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void fetchResource('categories', page, controller.signal, { q: query.trim(), status: 'true', bannerKind: '' }, 20)
+      void fetchResource('categories', page, controller.signal, { q: query.trim(), status: 'true', bannerKind: '' }, selectorPageSize)
         .then((data) => { if (!controller.signal.aborted) setResult({ data }); })
         .catch((error: unknown) => { if (!controller.signal.aborted) setResult({ error }); });
     }, 180);

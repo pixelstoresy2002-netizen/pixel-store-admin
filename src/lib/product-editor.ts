@@ -1,5 +1,6 @@
 import { laptopFieldFor } from './product-specifications.ts';
 import { creationSlug } from './creation-slug.ts';
+import { readProductUses, isSuitableUse } from './product-uses.ts';
 import type { AdminProduct, StockStatus } from '../types/api.ts';
 import { hydrateGallery, serializeGallery, type GalleryDraft, type GalleryItem } from './gallery.ts';
 
@@ -74,7 +75,7 @@ export type ProductPatchPayload = {
 
 export function emptyProductDraft(): ProductDraft {
   return { slugSeed: crypto.randomUUID(), slug: '', nameAr: '', nameEn: '', descriptionAr: '', descriptionEn: '', priceUsd: '',
-    categoryId: '', brandId: '', condition: 'NEW', stockStatus: 'IN_STOCK', isActive: true,
+    categoryId: '', brandId: '', useCaseTagIds: [], condition: 'NEW', stockStatus: 'IN_STOCK', isActive: true,
     variantsEnabled: false, axisName: '', variants: [], attributes: [], attributeCreateMissing: false };
 }
 
@@ -272,8 +273,9 @@ export function buildPatchPayload(product: AdminProduct, draft: ProductDraft): P
     patch.galleryConfiguration = serializeGallery(originalDraft.gallery, draft.gallery, draft.variants.flatMap((variant) => variant.imageId ? [variant.imageId] : []));
   }
   if (JSON.stringify(draft.useCaseTagIds) !== JSON.stringify(originalDraft.useCaseTagIds)) {
-    if (!originalDraft.useCaseTagIds || !draft.useCaseTagIds || draft.useCaseTagIds.length > 20 || new Set(draft.useCaseTagIds).size !== draft.useCaseTagIds.length || draft.useCaseTagIds.some((id) => !UUID.test(id))) throw new ProductEditorError('The product tag associations could not be verified.');
-    patch.useCaseTagIds = draft.useCaseTagIds;
+    if (!originalDraft.useCaseTagIds || !draft.useCaseTagIds || draft.useCaseTagIds.length > 20 || new Set(draft.useCaseTagIds).size !== draft.useCaseTagIds.length || draft.useCaseTagIds.some((id) => !UUID.test(id))) throw new ProductEditorError('The selected product uses could not be verified.');
+    if (draft.useCaseTagIds.length !== originalDraft.useCaseTagIds.length ||
+        draft.useCaseTagIds.some(id => !originalDraft.useCaseTagIds!.includes(id))) patch.useCaseTagIds = draft.useCaseTagIds;
   }
   if (JSON.stringify(draft.merchandising) !== JSON.stringify(originalDraft.merchandising)) {
     if (!originalDraft.merchandising || !draft.merchandising) throw new ProductEditorError('The product merchandising data could not be verified.');
@@ -295,7 +297,7 @@ export function productErrorMessage(error: unknown): string {
     INVALID_VARIANT: 'The API rejected variant values or IDs. Refresh the product and check for duplicates.',
     INVALID_VARIANT_IMAGE: 'The selected variant image no longer belongs to this product. Refresh and choose another image.',
     INVALID_ATTRIBUTE: 'Check for duplicate specification names and conflicting English translations before retrying.',
-    INVALID_TAG: 'Choose active use-case tags and check the selected associations.',
+    INVALID_TAG: 'Review the selected uses and choose active uses for this category.',
     INVALID_REFERENCE: 'The category or brand is missing or inactive. Refresh the list and choose an active one.',
     PRODUCT_OFFER_PRICE_CONFLICT: 'The product price must exceed its enabled offer price.',
     GALLERY_VARIANT_CONFLICT: 'A variant still uses this image. Change its image before removing it from the gallery.',
@@ -337,6 +339,8 @@ export async function saveProductDraft(
     return mutate(method, payload);
   }
   try {
+    if (!current && draft.useCaseTagIds?.length) throw new ProductEditorError('Create the product before attaching suitable uses.');
+    if (!current && draft.gallery?.length) throw new ProductEditorError('Create the product before attaching images. Your draft is still here.');
     if (!current && (draft.attributes.length || Object.values(draft.laptopSpecs ?? {}).some(Boolean))) throw new ProductEditorError('Specifications can only be saved on an existing product. Your draft is still here.');
     if (!current && draft.variantsEnabled) {
       if (draft.isActive) throw new ProductEditorError('New variant products must be created hidden.');
@@ -360,6 +364,13 @@ export async function saveProductDraft(
       return current;
     }
     const patch = buildPatchPayload(current, draft);
+    if (patch?.categoryId && !draft.useCaseTagIds) throw new ProductEditorError('The selected product uses could not be verified.');
+    if ((patch?.categoryId || patch?.useCaseTagIds) && draft.useCaseTagIds?.length) {
+      const directory = await readProductUses(draft.categoryId, draft.useCaseTagIds, 0, '', new Map());
+      if (!draft.useCaseTagIds.every(id => isSuitableUse(directory.rows.get(id), draft.categoryId))) {
+        throw new ProductEditorError('Review the uses unavailable for this category before saving.');
+      }
+    }
     if (patch) current = await write('PATCH', patch);
     return current;
   } catch (reason) { throw new ProductSaveError(reason, current, draft, created); }

@@ -25,7 +25,7 @@ test('protected paginated read preserves errors and supports a retry', async (co
   });
   await assert.rejects(fetchAttributeReferences(2), (error: unknown) => error instanceof ApiError && error.status === 403 && error.requestId === 'req');
   assert.deepEqual(await fetchAttributeReferences(2), data);
-  assert.match(String(mock.mock.calls[1].arguments[0]), /\/api\/admin\/attributes\?page=2&limit=50$/);
+  assert.match(String(mock.mock.calls[1].arguments[0]), /\/api\/admin\/attributes\?page=2&limit=5$/);
   assert.equal(mock.mock.calls[1].arguments[1]?.credentials, 'include');
   await assert.rejects(fetchAttributeReferences(0), InvalidAttributeReferences);
   assert.equal(calls, 2);
@@ -48,4 +48,26 @@ test('specification searches find later pages by translated name or value and re
   assert.equal(found.pagination.totalPages, 1);
   assert.deepEqual((await specificationPage(2, 'اتصال', signal, cache)).items, found.items);
   assert.equal(calls.length, 2);
+});
+
+test('specification search reads only enough directory pages for a result page and its next control', async context => {
+  const { specificationPage } = await import('./product-specifications.ts');
+  const pages: number[] = [];
+  context.mock.method(globalThis, 'fetch', async (url: string) => {
+    const params = new URL(url).searchParams;
+    const page = Number(params.get('page'));
+    assert.equal(params.get('limit'), '5');
+    pages.push(page);
+    return Response.json({ data: { pagination: { page, limit: 5, total: 50, totalPages: 10 },
+      items: Array.from({ length: 5 }, (_, index) => ({ ...item, valueId: page + '-' + index })) } });
+  });
+  const signal = new AbortController().signal;
+  const cache = new Map();
+  const first = await specificationPage(1, 'wireless', signal, cache);
+  assert.equal(first.items.length, 5);
+  assert.equal(first.totalKnown, false);
+  assert.deepEqual(pages, [1, 2]);
+  const second = await specificationPage(2, 'wireless', signal, cache);
+  assert.equal(second.items[0].valueId, '2-0');
+  assert.deepEqual(pages, [1, 2, 3]);
 });

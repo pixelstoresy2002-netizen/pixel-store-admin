@@ -356,10 +356,10 @@ test('banner save retains an uncertain outcome for incomplete receipts and misma
   assert.equal(writes, 2);
 });
 
-test('resource and media management lists request ten records and preserve independent picker limits', async context => {
+test('resource and media management lists request seven records and preserve independent picker limits', async context => {
   for (const kind of ['categories','brands','use-case-tags','offers','banners','services'] as const) {
     const params=new URLSearchParams(resourceQuery(kind,2));
-    assert.equal(params.get('limit'),'10');
+    assert.equal(params.get('limit'),'7');
     assert.equal(params.get('page'),'2');
   }
   const limits: string[]=[];
@@ -369,6 +369,72 @@ test('resource and media management lists request ten records and preserve indep
     return new Response(JSON.stringify({data:{items:[],pagination:{page:1,total:0,totalPages:0,limit:Number(params.get('limit'))}}}));
   });
   await fetchMedia(1);
-  await fetchMedia(1,undefined,20);
-  assert.deepEqual(limits,['10','20']);
+  await fetchMedia(1,undefined,5);
+  assert.deepEqual(limits,['7','5']);
+});
+
+test('direct gallery uploads validate the whole selection first and reuse the key after an ambiguous POST', async context => {
+  const { uploadGalleryBatch } = await import('./gallery-upload.ts');
+  const file = new File([new Uint8Array([137,80,78,71,13,10,26,10])], 'inline.png', {type:'image/png'});
+  const invalid = new File(['invalid'], 'bad.png', {type:'image/png'});
+  const receipt = {id, publicId:'gallery/fixture', url:'https://example.com/file.png', mimeType:file.type, sizeBytes:file.size};
+  const keys: string[] = [];
+  const images: string[] = [];
+  const receipts = new Map();
+  let failPost = true, failRead = true;
+  const calls: string[] = [];
+  context.mock.method(globalThis,'fetch',async (url: string, init?: RequestInit) => {
+    const path = new URL(url);
+    calls.push(path.pathname);
+    if (path.pathname === '/api/version') return Response.json({source:'VERCEL_GIT_COMMIT_SHA',commit:SUPPORTED_MVP_COMMIT});
+    assert.equal(path.pathname, '/api/admin/media');
+    assert.equal(init?.credentials, 'include');
+    if (init?.method === 'POST') {
+      keys.push((init.headers as Record<string,string>)['Idempotency-Key']);
+      assert.ok(init.body instanceof FormData);
+      if (failPost) throw new Error('lost response');
+      return Response.json({data:{item:receipt}}, {status:200});
+    }
+    assert.equal(path.searchParams.get('limit'),'5');
+    if (failRead) throw new Error('read interrupted');
+    return Response.json({data:{items:[{...receipt,status:'READY',createdAt:date,updatedAt:date}],pagination:{...pagination,limit:5}}});
+  });
+  const run = (files:File[], remaining=5) => uploadGalleryBatch(files,'inline-retry',remaining,images,receipts,
+    new AbortController().signal,()=>{},media=>images.push(media.id));
+  await assert.rejects(run([file],0),/GALLERY_FULL/);
+  await assert.rejects(run([file,invalid]),/signature/);
+  await assert.rejects(run([file,file]),/GALLERY_DUPLICATE/);
+  assert.equal(calls.length,0);
+  await assert.rejects(run([file]));
+  failPost=false;
+  await assert.rejects(run([file]));
+  assert.deepEqual(images,[]);
+  assert.equal(keys.length,2); assert.equal(keys[0],keys[1]);
+  failRead=false;
+  await run([file]);
+  assert.deepEqual(images,[id]);
+  await assert.rejects(run([file]),/GALLERY_DUPLICATE/);
+  assert.equal(keys.length,2);
+});
+
+test('pending uploads stop a batch, retain earlier READY selections and block another POST',async context=>{
+  const {uploadGalleryBatch}=await import('./gallery-upload.ts');
+  const files=[0,1,2].map(n=>new File([new Uint8Array([137,80,78,71,13,10,26,10,n])],n+'.png',{type:'image/png'}));
+  const receipt={id,publicId:'media/first',url:'https://example.com/one.png',sizeBytes:9,mimeType:'image/png'};
+  const ready:string[]=[];let posts=0;
+  context.mock.method(globalThis,'fetch',async(url:string,init?:RequestInit)=>{
+    if(new URL(url).pathname==='/api/version') return Response.json({source:'VERCEL_GIT_COMMIT_SHA',commit:SUPPORTED_MVP_COMMIT});
+    if(init?.method==='POST') {
+      posts++;
+      return posts===1 ? Response.json({data:{item:receipt}},{status:201}) :
+        Response.json({error:{code:'MEDIA_UPLOAD_PENDING',message:'Pending'}},{status:503});
+    }
+    return Response.json({data:{items:[{...receipt,status:'READY',createdAt:date,updatedAt:date}],pagination}});
+  });
+  const cache=new Map();
+  const run=(batch:File[])=>uploadGalleryBatch(batch,'inline-pending',5,ready,cache,new AbortController().signal,()=>{},media=>ready.push(media.id));
+  await assert.rejects(run(files));
+  assert.deepEqual(ready,[id]);
+  await assert.rejects(run([files[1]]),/MEDIA_UPLOAD_PENDING/);
+  assert.equal(posts,2);
 });

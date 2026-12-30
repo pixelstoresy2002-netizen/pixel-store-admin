@@ -51,6 +51,18 @@ test('create sends only permitted Arabic-first fields and generated SKU omission
   assert.equal('sku' in buildCreatePayload(oldDraft), false);
 });
 
+test('simple and variant creation retain a prefilled gallery draft without issuing a write', async () => {
+  for (const variantsEnabled of [false, true]) {
+    const draft = { ...emptyProductDraft(), variantsEnabled,
+      gallery: [{ key: id, mediaId: id, altAr: null, altEn: 'Detail' }] };
+    let writes = 0;
+    await assert.rejects(saveProductDraft(undefined, draft, async () => { writes++; return product; }),
+      (error: unknown) => error instanceof ProductSaveError && error.draft === draft &&
+        !error.created && error.message.includes('Create the product before attaching images'));
+    assert.equal(writes, 0);
+  }
+});
+
 test('edit preserves legacy SKU, omitted translations, and optimistic version', () => {
   const draft = draftFromProduct(product);
   assert.equal(draft.nameEn, product.name.en);
@@ -208,6 +220,53 @@ test('product metadata updates preserve omitted variants and use versioned docum
   assert.deepEqual(buildPatchPayload(configured, draft), { id, expectedUpdatedAt: updatedAt, priceUsdCents: 9999, useCaseTagIds: ['550e8400-e29b-41d4-a716-446655440050'], isFeatured: true, laptopSpecs: { processor: 'CPU' } });
   const base = draftFromProduct(configured); base.laptopSpecs = { processor: null, memory: null, storage: null, display: null };
   assert.throws(() => buildPatchPayload(configured, base), /at least one/);
+});
+
+test('suitable uses preserve legacy relationships on unrelated edits and require explicit resolution for a new category', async context => {
+  const gaming = '550e8400-e29b-41d4-a716-446655440050';
+  const office = '550e8400-e29b-41d4-a716-446655440051';
+  const accessory = '550e8400-e29b-41d4-a716-446655440052';
+  const configured = { ...product, useCaseTags: [gaming, office].map(id => ({id, slug:'use', name:{ar:'استخدام',en:'Use'}})) };
+  const original = draftFromProduct(configured);
+  const writes: unknown[] = [];
+  let reads = 0;
+  context.mock.method(globalThis, 'fetch', async (url: RequestInfo | URL) => {
+    assert.equal(new URL(String(url)).pathname, '/api/admin/taxonomy/use-case-tags');
+    reads++;
+    return Response.json({ data: { kind:'use-case-tags', pagination:{page:1,limit:5,total:2,totalPages:1},
+      items:[gaming,office].map(id => ({id,slug:'use',nameAr:'استخدام',nameEn:'Use',categoryIds:id === gaming ? [accessory] : [],
+        isActive:true,sortOrder:0,createdAt:updatedAt,updatedAt,_count:{products:1,categories:1}})) } });
+  });
+  const save = (draft: typeof original) => saveProductDraft(configured, draft, async (method,payload) => {
+    assert.equal(method,'PATCH'); writes.push(payload); return configured;
+  },undefined,undefined,async () => true);
+  await save({...original,nameAr:'تعديل'});
+  assert.deepEqual(writes,[{id,expectedUpdatedAt:updatedAt,nameAr:'تعديل'}]);
+  assert.equal(reads,0);
+  assert.equal(buildPatchPayload(configured,{...original,useCaseTagIds:[office,gaming]}),null);
+  const changed = {...original,categoryId:accessory};
+  await assert.rejects(save(changed), (error: unknown) => error instanceof ProductSaveError &&
+    error.draft === changed && error.message.includes('unavailable for this category'));
+  assert.deepEqual(changed.useCaseTagIds,[gaming,office]);
+  assert.equal(writes.length,1);
+  await save({...changed,useCaseTagIds:[gaming]});
+  assert.deepEqual(writes.at(-1),{id,expectedUpdatedAt:updatedAt,categoryId:accessory,useCaseTagIds:[gaming]});
+  await save({...original,useCaseTagIds:[]});
+  assert.deepEqual(writes.at(-1),{id,expectedUpdatedAt:updatedAt,useCaseTagIds:[]});
+});
+
+test('missing create support and a failed taxonomy read preserve drafts and send zero product mutations', async context => {
+  const useId = '550e8400-e29b-41d4-a716-446655440051';
+  const draft = {...emptyProductDraft(),categoryId,brandId,nameAr:'حاسوب',priceUsd:'2.00',useCaseTagIds:[useId]};
+  const configured = {...product,useCaseTags:[]};
+  const edit = {...draftFromProduct(configured),useCaseTagIds:[useId]};
+  let mutations = 0;
+  context.mock.method(globalThis,'fetch',async () => Response.json({error:{code:'FORBIDDEN',message:'Denied'}},{status:403}));
+  for (const initial of [draft,{...draft,variantsEnabled:true},edit]) {
+    await assert.rejects(saveProductDraft(initial === edit ? configured : undefined, initial,async () => {mutations++; return product;},
+      undefined,async () => true,async () => true), (error: unknown) => error instanceof ProductSaveError && error.draft === initial);
+  }
+  assert.equal(mutations,0);
 });
 
 test('product gallery updates retain IDs and cannot remove images used by variants', () => {

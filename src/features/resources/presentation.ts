@@ -4,7 +4,7 @@ import type { ResourceKind } from '@/lib/admin-resources';
 export const titles: Record<ResourceKind, Record<Language, string>> = {
   categories: { ar: 'الفئات والفئات الفرعية', en: 'Categories and subcategories' },
   brands: { ar: 'العلامات التجارية', en: 'Brands' },
-  'use-case-tags': { ar: 'وسوم الاستخدام', en: 'Use-case tags' },
+  'use-case-tags': { ar: 'استخدامات المنتجات', en: 'Product Uses' },
   offers: { ar: 'العروض', en: 'Offers' },
   banners: { ar: 'البانرات', en: 'Banners' },
   services: { ar: 'الخدمات', en: 'Services' },

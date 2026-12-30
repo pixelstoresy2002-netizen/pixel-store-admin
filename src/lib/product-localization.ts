@@ -11,7 +11,7 @@ const codes: Record<string, string> = {
   INVALID_VARIANT: 'رفضت الواجهة قيم الخيارات أو معرّفاتها. حدّث المنتج وتحقق من التكرار.',
   INVALID_VARIANT_IMAGE: 'صورة الخيار لم تعد تابعة للمنتج. حدّث المنتج واختر صورة أخرى.',
   INVALID_ATTRIBUTE: 'تعذّر حفظ المواصفات. تحقق من تكرار الاسم ومن توافق الترجمة مع المواصفة الموجودة.',
-  INVALID_TAG: 'اختر وسوم استخدام فعّالة وراجع الارتباطات المحددة.',
+  INVALID_TAG: 'راجعي الاختيارات وحدّدي استخدامات فعّالة ومناسبة للفئة.',
   INVALID_REFERENCE: 'الفئة أو العلامة مفقودة أو غير فعّالة. حدّث القائمة واختر مرجعاً فعّالاً.',
   PRODUCT_OFFER_PRICE_CONFLICT: 'يجب أن يكون سعر المنتج أعلى من سعر عرضه المفعّل.',
   GALLERY_VARIANT_CONFLICT: 'هذه الصورة مستخدمة لخيار. عدّل صورة الخيار قبل إزالتها من المعرض.',
@@ -22,6 +22,7 @@ const codes: Record<string, string> = {
 };
 const fields: Record<string, string> = { 'Arabic name': 'الاسم بالعربية', 'English name': 'الاسم بالإنجليزية', 'Arabic description': 'الوصف بالعربية', 'English description': 'الوصف بالإنجليزية', Category: 'الفئة', Brand: 'العلامة التجارية', 'Variant value': 'قيمة الخيار', 'Variant axis name': 'اسم الخيار', 'Arabic attribute name': 'تعريف المواصفة بالعربية', 'English attribute name': 'تعريف المواصفة بالإنجليزية', 'Arabic attribute value': 'قيمة المواصفة بالعربية', 'English attribute value': 'قيمة المواصفة بالإنجليزية' };
 const messages: Record<string, string> = {
+  'Create the product before attaching images. Your draft is still here.': 'أنشئ المنتج قبل ربط الصور. مسودتك ما زالت موجودة.',
   'This specification already has a device field. Edit or clear the existing value first.': 'لهذه المواصفة قيمة في حقول الجهاز. عدّل القيمة الموجودة أو أفرغها أولاً.',
   'Specifications can only be saved on an existing product. Your draft is still here.': 'يمكن حفظ المواصفات بعد إنشاء المنتج فقط. مسودتك ما زالت موجودة.',
   'Enter a USD amount with at most two decimal places.': 'أدخل سعراً بالدولار بمنزلتين عشريتين كحد أقصى.',
@@ -56,7 +57,11 @@ const messages: Record<string, string> = {
   'Invalid or duplicate gallery image.': 'صورة المعرض غير صالحة أو مكررة.',
   'Image alt text is too long.': 'النص البديل للصورة طويل جداً.',
   'A variant still uses an image removed from the gallery.': 'أحد الخيارات ما زال يستخدم صورة أزلتها من المعرض.',
-  'The product tag associations could not be verified.': 'تعذّر التحقق من ارتباطات وسوم المنتج.',
+  'The selected product uses could not be verified.': 'تعذّر التحقق من الاستخدامات المحددة.',
+  'Product uses could not be verified.': 'تعذّر التحقق من استخدامات المنتجات.',
+  'Product uses changed. Reload the list.': 'تغيّرت استخدامات المنتجات. حدّثي القائمة.',
+  'Review the uses unavailable for this category before saving.': 'راجعي الاستخدامات غير المتاحة لهذه الفئة قبل الحفظ.',
+  'Create the product before attaching suitable uses.': 'أنشئي المنتج أولاً ثم اربطي الاستخدامات المناسبة.',
   'The product merchandising data could not be verified.': 'تعذّر التحقق من بيانات إبراز المنتج.',
   'The product sort order must be from 0 to 10000.': 'يجب أن يكون ترتيب المنتج بين 0 و10000.',
   'The laptop specifications could not be verified.': 'تعذّر التحقق من مواصفات الحاسوب.',

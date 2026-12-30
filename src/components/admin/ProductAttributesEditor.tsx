@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
+import OrderControls from '@/components/OrderControls';
+import { Trash2 } from 'lucide-react';
 import PaginationControls from '@/components/PaginationControls';
 import { attributeSourceStatus, type ProductDraft } from '@/lib/product-editor';
 import type { AttributeReference, AttributeReferences } from '@/lib/attribute-references';
@@ -26,7 +27,7 @@ export default function ProductAttributesEditor({ product, draft, lang, onChange
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
   const [attempt, setAttempt] = useState(0);
-  const [data, setData] = useState<AttributeReferences | null>(null);
+  const [data, setData] = useState<(AttributeReferences & {totalKnown?: boolean}) | null>(null);
   const [error, setError] = useState(false);
   const [addedDevice, setAddedDevice] = useState<LaptopField[]>([]);
   const cache = useRef(new Map<number, AttributeReferences>());
@@ -95,8 +96,7 @@ export default function ProductAttributesEditor({ product, draft, lang, onChange
           {ar ? 'توجد قيمة محفوظة أيضاً في بيانات الجهاز' : 'Also recorded in device details'}
         </summary><p className="my-2 text-sm">{ar ? 'يمكن تعديل قيمة الجهاز أو إفراغها بشكل مستقل.' : 'Edit or clear the device value independently.'}</p>{deviceInput(key)}</details>}
         <div className="flex gap-2">
-          <button className={action} type="button" aria-label={(ar ? 'نقل للأعلى ' : 'Move up ') + (i + 1)} disabled={!i} onClick={() => move(i, i - 1)}><ChevronUp size={16} /></button>
-          <button className={action} type="button" aria-label={(ar ? 'نقل للأسفل ' : 'Move down ') + (i + 1)} disabled={i === attributes.length - 1} onClick={() => move(i, i + 1)}><ChevronDown size={16} /></button>
+          <OrderControls index={i} count={attributes.length} up={(ar ? 'نقل للأعلى ' : 'Move up ') + (i + 1)} down={(ar ? 'نقل للأسفل ' : 'Move down ') + (i + 1)} onMove={direction => move(i, i + direction)} />
           <button className={action} type="button" aria-label={(ar ? 'إزالة ' : 'Remove ') + (i + 1)} onClick={() => update(attributes.filter(entry => entry !== row))}><Trash2 size={16} /></button>
         </div>
       </li>;
@@ -125,7 +125,7 @@ export default function ProductAttributesEditor({ product, draft, lang, onChange
                   disabled={!existing && attributes.length >= 40} onClick={() => choose(item)}>{existing ? ar ? 'تغيير' : 'Change' : ar ? 'إضافة' : 'Add'}</button>}
             </li>;
           })}</ul> : <p>{ar ? 'لا توجد نتائج.' : 'No matching specifications.'}</p>}
-            <PaginationControls page={page} totalPages={data.pagination.totalPages} lang={lang} onPage={next => { resetResult(); setPage(next); }} />
+            <PaginationControls page={page} totalPages={data.pagination.totalPages} totalKnown={data.totalKnown} lang={lang} onPage={next => { resetResult(); setPage(next); }} />
           </>}
         <button type="button" className={action} disabled={attributes.length >= 40}
           onClick={() => { update([...attributes, { key: crypto.randomUUID(), nameAr: '', nameEn: '', valueAr: '', valueEn: '' }]); setOpen(false); }}>

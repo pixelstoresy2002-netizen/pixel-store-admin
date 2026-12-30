@@ -1,4 +1,5 @@
 'use client';
+import { selectorPageSize } from '@/lib/pagination';
 import PaginationControls from '@/components/PaginationControls';
 import { mediaLabel } from '@/lib/media-label';
 
@@ -20,7 +21,7 @@ export default function ReadyMediaPicker({ lang, selectedIds, full = false, onSe
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
-    void fetchMedia(page, controller.signal, 20)
+    void fetchMedia(page, controller.signal, selectorPageSize)
       .then((data) => { if (!controller.signal.aborted) setResult({ data }); })
       .catch((error: unknown) => { if (!controller.signal.aborted) setResult({ error }); });
     return () => controller.abort();
@@ -49,7 +50,7 @@ export default function ReadyMediaPicker({ lang, selectedIds, full = false, onSe
             <button type="button" aria-label={action + ' ' + label} disabled={selected || full}
               onClick={() => onSelect(item)} className="rounded border px-2 disabled:opacity-40">{action}</button>
           </li>;
-        })}</ul> : <p>{ar ? 'لا توجد صور جاهزة في هذه الصفحة.' : 'No READY images on this page.'}</p>}
+        })}</ul> : <p>{ar ? 'لا توجد صور جاهزة في هذه الصفحة.' : 'No available images on this page.'}</p>}
         <PaginationControls page={page} totalPages={result.data.pagination.totalPages} lang={lang} onPage={changePage} />
       </>}
     </div>}

@@ -3,7 +3,7 @@ export function mediaCopy(lang: Language) {
   return lang === 'ar'
     ? {
         title: 'الوسائط',
-        note: 'يمكن إرفاق ملفات READY فقط. الملفات PENDING تحتاج مراجعة يدوية.',
+        note: 'يمكن إرفاق الصور بعد اكتمال الرفع. راجع الصور التي ما زالت قيد المعالجة.',
         file: 'صورة JPEG أو PNG أو WebP، بحد أقصى 3 MiB',
         upload: 'رفع الصورة',
         uploading: 'جارٍ الرفع…',
@@ -17,7 +17,7 @@ export function mediaCopy(lang: Language) {
       }
     : {
         title: 'Managed media',
-        note: 'Only READY files can be attached. PENDING files require manual reconciliation.',
+        note: 'Images can be attached after upload completes. Review any images still processing.',
         file: 'JPEG, PNG or WebP image, up to 3 MiB',
         upload: 'Upload image',
         uploading: 'Uploading…',

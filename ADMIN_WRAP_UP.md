@@ -496,3 +496,60 @@ Files touched in this batch:
 - Pickers and gallery: `src/components/admin/ProductAttributesEditor.tsx`, `src/components/admin/CategoryRelationshipPicker.tsx`, `src/components/admin/ProductTagPicker.tsx`, `src/components/admin/ReadyMediaPicker.tsx`, `src/components/admin/GalleryEditor.tsx`.
 - Screens: `src/features/products/ProductEditor.tsx`, `src/features/products/ProductList.tsx`, `src/features/resources/ResourceEditor.tsx`, `src/features/resources/ResourceList.tsx`, `src/features/resources/presentation.ts`, `src/features/requests/RequestEditor.tsx`, `src/features/requests/RequestList.tsx`, `src/features/media/MediaList.tsx`, `src/features/media/MediaUpload.tsx`, `src/features/settings/Settings.tsx`.
 - Product data and tests: `src/lib/product-specifications.ts`, `src/lib/product-editor.ts`, `src/lib/product-localization.ts`, `src/lib/attribute-references.test.ts`, `src/lib/attribute-references.integration.test.mjs`, `src/lib/product-attributes.test.ts`, `src/lib/product-editor.test.ts`, `src/lib/product-localization.test.ts`, `src/lib/product-management.integration.test.mjs` and `ADMIN_WRAP_UP.md`.
+
+## Gallery editing, inline upload and pagination · 2026-12-30
+
+Local `main` baseline `e13e5da`. The published version endpoint reported `9fd944caf246eb821b17c4eaea9adc3ad96c18fa`. The deployed OpenAPI and Postman collection were retrieved before implementation.
+
+- The product and service editors share a compact gallery with bilingual alt text and ordered association IDs. The first product image carries the main-image label. Moving it changes the cover in the same versioned gallery replacement. The corner X detaches one association on save. A variant-linked product image must be released by its variant before it can be detached.
+- On existing records, Add images validates the whole selection, then uploads one file at a time using authenticated multipart `POST /api/admin/media` with `Idempotency-Key`. The documented 201/200 receipt has no status. A paged protected `GET /api/admin/media` verifies the identity, metadata, usable URL and READY state before adding to the draft. Partial progress survives a failure. An ambiguous upload retains its key. A confirmed receipt can retry verification without uploading again. Pending and key-conflict results stop the batch. Product or service Save sends the versioned gallery PATCH; leaving without saving can leave successfully uploaded assets unattached.
+- The product and service create schemas still lack `galleryConfiguration`, including atomic variant-product creation. Their shared gallery explains how to add images after creation. Content-based media deduplication and create/edit parity remain the two existing Backend decisions. No new Backend blocker was identified. The client still owns the decision about visible media navigation. Both media routes and the sidebar entry are present.
+- Main management pages request seven records. Nested product, category relationship, tag, attribute and media pickers request five. The offer product picker searches the protected products API on demand and retains the selection across pages. The specification directory accepts only page and limit. Search reuses visited pages and stops when there are enough matches to show the requested page and enable Next, or when the directory ends. Paginated controls hide on a single page and mirror direction in Arabic. Shared ordering buttons cover both galleries, variants, structured attributes, service highlights and workflow steps.
+- Authenticated read-only local browser checks covered product creation, existing Family A editing, gallery thumbnail and main-image presentation, protected detach, media-picker pagination, offer product pagination and search, and the standalone upload form. Desktop was 1366×850 (112px thumbnail), tablet was 768×900, and mobile was 390×844 (96px thumbnail). The sampled RTL layouts had no horizontal page overflow. Keyboard pagination reached the second page in the nested selectors. One sidebar navigation timed out in automation; opening `/media/upload` directly succeeded. No console warnings or errors were observed in the sampled product/offer tab. Browser Network response codes were not captured. Multipart uploads, error paths and versioned persistence were exercised with isolated fixtures only.
+- Verification: all 197 tests passed (190 at baseline). TypeScript and ESLint passed. The production build retained all 30 application routes. `next-env.d.ts` was preserved. `git diff --check` passed. `npm audit` returned one moderate advisory for the pre-existing development dependency `minimatch@11.0.12` under `@typescript-eslint/typescript-estree`, GHSA-p9q2-3w37-w9wr (affected 11.x before 11.0.25). Zero high or critical findings. Dependency manifests and lockfile are unchanged.
+
+### Files changed in this batch
+
+- `ADMIN_WRAP_UP.md`
+- `src/app/globals.css`
+- `src/components/OrderControls.tsx`
+- `src/components/PaginationControls.tsx`
+- `src/components/admin/CategoryRelationshipPicker.tsx`
+- `src/components/admin/GalleryEditor.tsx`
+- `src/components/admin/ProductAttributesEditor.tsx`
+- `src/components/admin/ProductTagPicker.tsx`
+- `src/components/admin/ReadyMediaPicker.tsx`
+- `src/components/admin/ServiceContentEditor.tsx`
+- `src/features/media/MediaUpload.tsx`
+- `src/features/media/copy.ts`
+- `src/features/products/ProductEditor.tsx`
+- `src/features/products/ProductPicker.tsx`
+- `src/features/resources/ResourceEditor.tsx`
+- `src/lib/admin-integrations.test.ts`
+- `src/lib/attribute-references.integration.test.mjs`
+- `src/lib/attribute-references.test.ts`
+- `src/lib/attribute-references.ts`
+- `src/lib/gallery-upload.ts`
+- `src/lib/gallery.ts`
+- `src/lib/media-upload-message.ts`
+- `src/lib/pagination.ts`
+- `src/lib/product-editor.test.ts`
+- `src/lib/product-editor.ts`
+- `src/lib/product-list.ts`
+- `src/lib/product-localization.ts`
+- `src/lib/product-management.integration.test.mjs`
+- `src/lib/product-specifications.ts`
+- `src/lib/request-history.test.ts`
+
+## Category-aware Product Uses · 2026-12-30
+
+Local work on `main` at `e13e5da`, on top of the uncommitted gallery changes. The version endpoint, OpenAPI and Postman collection each returned HTTP 200. The deployed Backend SHA was `9fd944caf246eb821b17c4eaea9adc3ad96c18fa`, OpenAPI info version `1.0.0`.
+
+- The protected `GET /api/admin/taxonomy/use-case-tags` list contains `id`, `nameAr`, `nameEn`, `categoryIds` and `isActive`. It accepts page, limit, q and active. The picker reads five rows at a time and reuses visited pages when searching either language. It offers active uses whose category IDs directly include the selected category. The published contract documents no category inheritance or default applicability for an empty category set.
+- Both product routes show Suitable Uses / الاستخدامات المناسبة. Creation previews eligible choices after a category is selected. The deployed simple and variant product POST schemas omit `useCaseTagIds`. The corresponding Backend work is already tracked in [LAP-115](https://linear.app/lap-store/issue/LAP-115). Acceptance for that issue includes atomic product creation with the selected, validated use IDs in the initial request.
+- Editing hydrates the full selected list from `AdminProduct.useCaseTags`. Switching category resets search and pagination and retains selections by ID. Unavailable selections remain named and individually removable. Unrelated saves omit associations even for legacy products. A category or association change that retains selections checks fresh taxonomy before the versioned PATCH. Explicit removal of all uses sends an empty list. Unverified or incompatible selections block the affected save and preserve the draft.
+- The sidebar and taxonomy routes use Product Uses / استخدامات المنتجات. Management rows resolve associated category names, and linked product names still navigate to their editors.
+- Local authenticated browser QA covered product create and edit plus the use list, create and edit routes. The keyboard category preview offered Gaming & Esports and Office & Ergonomic. Changing the Redragon K617 draft to the accessories/chargers/cables category retained Gaming as incompatible and offered Office and Everyday. The warning and selection list were checked in both languages. Enter opened the picker. No product or taxonomy record was saved. Isolated tests covered explicit removal, preservation on unrelated edits, inactive/parent-only/unassigned records, later-page search, failed reads, create-time restrictions and exact PATCH IDs.
+- Verification: 199/199 tests, TypeScript, ESLint, production build (30 application routes), and whitespace checks. The existing npm audit finding remains one moderate development dependency advisory for `minimatch@11.0.12` (GHSA-p9q2-3w37-w9wr). No package changes.
+
+Files changed for this task: `src/components/DashboardShell.tsx`, `src/components/EditorBack.tsx`, `src/components/admin/ProductTagPicker.tsx`, `src/features/products/ProductEditor.tsx`, `src/features/resources/ResourceEditor.tsx`, `src/features/resources/ResourceList.tsx`, `src/features/resources/presentation.ts`, `src/lib/product-uses.ts` (new), `src/lib/product-editor.ts`, `src/lib/product-localization.ts`, `src/lib/product-editor.test.ts`, `src/lib/product-management.integration.test.mjs`, and `ADMIN_WRAP_UP.md`.

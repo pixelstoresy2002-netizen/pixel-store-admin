@@ -1,5 +1,6 @@
 'use client';
-import { ChevronUp, ChevronDown, Trash2 } from 'lucide-react';
+import OrderControls from '@/components/OrderControls';
+import { Trash2 } from 'lucide-react';
 import AdminSelect from '@/components/AdminSelect';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useDashboard } from '@/providers/dashboard';
@@ -29,6 +30,9 @@ type EditorState = { product?: AdminProduct; draft: ProductDraft };
 function ProductForm({
   editor,
   references,
+  ownerId,
+  uploading,
+  onUploadBusy,
   lang,
   saving,
   unconfirmed,
@@ -40,6 +44,7 @@ function ProductForm({
 }: {
   editor: EditorState;
   references?: ProductReferences;
+  ownerId: string; uploading: boolean; onUploadBusy: (busy: boolean) => void;
   lang: Language;
   saving: boolean;
   unconfirmed: boolean;
@@ -85,7 +90,7 @@ function ProductForm({
       onSubmit={onSave}
       className="space-y-5 rounded-xl border border-[#8e4deb]/30 bg-white p-5 text-start shadow-sm"
     >
-      <fieldset disabled={saving} aria-busy={saving} className="min-w-0 space-y-5 border-0 p-0">
+      <fieldset disabled={saving || uploading} aria-busy={saving || uploading} className="min-w-0 space-y-5 border-0 p-0">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 id={headingId} className="text-lg font-black">
@@ -417,24 +422,9 @@ function ProductForm({
                         onChange={event => setVariant(variant.key, { isActive: event.target.checked })} />
                       {lang === 'ar' ? 'خيار فعّال' : 'Active variant'}
                     </label>}
-                    <button
-                      type="button"
-                      aria-label={
-                        lang === 'ar' ? `نقل القيمة ${index + 1} للأعلى` : `Move value ${index + 1} up`
-                      }
-                      disabled={index === 0}
-                      onClick={() => moveVariant(index, -1)}
-                      className="rounded border px-2 py-1 disabled:opacity-40"
-                    ><ChevronUp size={16} aria-hidden="true" /></button>
-                    <button
-                      type="button"
-                      aria-label={
-                        lang === 'ar' ? `نقل القيمة ${index + 1} للأسفل` : `Move value ${index + 1} down`
-                      }
-                      disabled={index === draft.variants.length - 1}
-                      onClick={() => moveVariant(index, 1)}
-                      className="rounded border px-2 py-1 disabled:opacity-40"
-                    ><ChevronDown size={16} aria-hidden="true" /></button>
+                    <OrderControls index={index} count={draft.variants.length} onMove={direction => moveVariant(index, direction)}
+                      up={lang === 'ar' ? `نقل القيمة ${index + 1} للأعلى` : `Move value ${index + 1} up`}
+                      down={lang === 'ar' ? `نقل القيمة ${index + 1} للأسفل` : `Move value ${index + 1} down`} />
                     {variant.id ? (
                       <button
                         type="button"
@@ -507,23 +497,16 @@ function ProductForm({
           )}
         </div>
         <ProductAttributesEditor product={product} draft={draft} lang={lang} onChange={onChange} />
-        {product && (
-          <GalleryEditor
-            productGallery
+        <GalleryEditor
+            productGallery creating={!product} ownerId={unconfirmed ? undefined : ownerId} onUploadBusy={onUploadBusy}
+            protectedIds={draft.variants.flatMap(variant => variant.imageId ? [variant.imageId] : [])}
             lang={lang}
             value={draft.gallery}
-            originalImages={product.images ?? []}
+            originalImages={product?.images ?? []}
             onChange={(gallery) => onChange({ ...draft, gallery })}
           />
-        )}
-        {product && (
-          <ProductTagPicker
-            initialTags={product.useCaseTags}
-            lang={lang}
-            value={draft.useCaseTagIds}
-            onChange={(useCaseTagIds) => onChange({ ...draft, useCaseTagIds })}
-          />
-        )}
+        <ProductTagPicker categoryId={draft.categoryId} creating={!product} initialTags={product?.useCaseTags}
+          lang={lang} value={draft.useCaseTagIds} onChange={(useCaseTagIds) => onChange({ ...draft, useCaseTagIds })} />
         {product && draft.merchandising && (
           <section className="space-y-3 rounded-xl border p-4">
             <h3 className="font-bold">{lang === 'ar' ? 'إبراز المنتج' : 'Merchandising'}</h3>
@@ -594,7 +577,7 @@ function EditProduct({
   references: ProductReferences;
   finish: () => void;
 }) {
-  const { lang, setBusy: onSavingChange, setDirty } = useDashboard();
+  const { lang, ownerId, setBusy: onSavingChange, setDirty } = useDashboard();
   const [editor, setEditor] = useState<EditorState>(() => ({
     product,
     draft: product ? draftFromProduct(product) : emptyProductDraft(),
@@ -603,16 +586,18 @@ function EditProduct({
   const [saving, setSaving] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const savingRef = useRef(false);
+  const uploadRef = useRef(false);
+  const [uploading, setUploading] = useState(false);
   useEffect(
     () => () => {
       setDirty(false);
-      if (savingRef.current) onSavingChange(false);
+      if (savingRef.current || uploadRef.current) onSavingChange(false);
     },
     [setDirty, onSavingChange],
   );
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (unconfirmed || savingRef.current) return;
+    if (unconfirmed || savingRef.current || uploadRef.current) return;
     savingRef.current = true;
     setSaving(true);
     onSavingChange(true);
@@ -675,6 +660,7 @@ function EditProduct({
   return (
     <ProductForm
       editor={editor}
+      ownerId={ownerId} uploading={uploading} onUploadBusy={busy => { uploadRef.current = busy; setUploading(busy); onSavingChange(busy); }}
       references={references}
       lang={lang}
       saving={saving}
@@ -698,10 +684,10 @@ function EditProduct({
       }}
       onSave={save}
       onCancel={() => {
-        if (!savingRef.current) finish();
+        if (!savingRef.current && !uploadRef.current) finish();
       }}
       onReload={() => {
-        if (!savingRef.current) finish();
+        if (!savingRef.current && !uploadRef.current) finish();
       }}
     />
   );

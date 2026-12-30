@@ -70,7 +70,13 @@ function TaxonomyDetails({
       {kind === 'use-case-tags' && Array.isArray(item.categoryIds) && (
         <>
           {' '}
-          · {ar ? 'الفئات المرتبطة' : 'Associated categories'}: {item.categoryIds.length}
+          · {ar ? 'الفئات المرتبطة' : 'Associated categories'}: {item.categoryIds.length
+            ? item.categoryIds.map((id: string) => {
+              const category = parents.get(id);
+              return String(category?.[ar ? 'nameAr' : 'nameEn'] || category?.nameAr || category?.nameEn ||
+                (parents.has(id) ? (ar ? 'فئة غير متاحة' : 'Category unavailable') : (ar ? 'جارٍ التحميل…' : 'Loading…')));
+            }).join(ar ? '، ' : ', ')
+            : ar ? 'لا توجد فئات مرتبطة' : 'No associated categories'}
         </>
       )}
     </p>
@@ -133,7 +139,8 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
   }, [load]);
   const directory = useProductDirectory((kind === 'offers' && !!list?.items.length) || (kind === 'use-case-tags' && !!list?.items.some(row => linkedCount(row) !== 0)));
   const parents = useCategoryNames(kind === 'categories' && list ? list.items.flatMap(row =>
-    typeof row.parentId === 'string' && !list.items.some(parent => parent.id === row.parentId) ? [row.parentId] : []) : []);
+    typeof row.parentId === 'string' && !list.items.some(parent => parent.id === row.parentId) ? [row.parentId] : []) :
+    kind === 'use-case-tags' && list ? list.items.flatMap(row => Array.isArray(row.categoryIds) ? row.categoryIds : []) : []);
   const query = route.params.toString();
   const from = resourceBase(kind) + (query ? '?' + query : '');
   const t = resourceCopy(lang);
@@ -151,7 +158,7 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
       <div className="flex flex-wrap items-end gap-3">
         {kind !== 'banners' && (
           <label className="text-sm font-semibold">
-            {lang === 'ar' ? 'بحث' : 'Search'}
+            {kind === 'use-case-tags' ? (lang === 'ar' ? 'بحث في استخدامات المنتجات' : 'Search product uses') : (lang === 'ar' ? 'بحث' : 'Search')}
             <input
               maxLength={120}
               value={q}
@@ -210,7 +217,7 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
         href={route.link('new')}
         className="inline-block rounded-lg bg-[#e86930] px-4 py-2 font-bold text-white"
       >
-        {t.create}
+        {kind === 'use-case-tags' ? (lang === 'ar' ? 'إضافة استخدام' : 'Add product use') : t.create}
       </Link>
       {loading ? (
         <p role="status">{t.loading}</p>
@@ -327,7 +334,7 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
                 })}
               </ul>
             ) : (
-              <p>{t.empty}</p>
+              <p>{kind === 'use-case-tags' ? (lang === 'ar' ? 'لا توجد استخدامات منتجات مطابقة.' : 'No matching product uses.') : t.empty}</p>
             )}
             {pages.show && (
               <PaginationControls page={page} totalPages={pages.lastPage} lang={lang} onPage={next => { sequence.current++; change({ page: next }); }} />

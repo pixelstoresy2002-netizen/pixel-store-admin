@@ -16,6 +16,7 @@ const sections = [
   ['/products', 'المنتجات', 'Products', Boxes],
   ['/requests', 'طلبات العملاء', 'Customer requests', FileText],
   ['/taxonomy', 'الفئات والعلامات', 'Categories & brands', Tags],
+  ['/taxonomy/use-case-tags', 'استخدامات المنتجات', 'Product Uses', Tags],
   ['/offers', 'العروض', 'Offers', Tags],
   ['/banners', 'البانرات', 'Banners', Menu],
   ['/services', 'الخدمات', 'Services', Wrench],
@@ -115,6 +116,7 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
     };
   }, [router, attempt, loginId, clearTransition]);
   useDraftNavigation(dirty, busy, ar);
+  const activeSection = sections.filter(([href]) => sectionActive(path, href)).at(-1)?.[0];
   return (
     <div dir={lang === 'ar' ? 'rtl' : 'ltr'} className="admin-shell min-h-screen bg-[#eceaf2] text-[#111318]">
       <header ref={header} className="admin-header flex items-center justify-between gap-4 border-b-4 border-[#111318] bg-white px-5 py-4">
@@ -176,8 +178,8 @@ export default function DashboardShell({ children }: { children: ReactNode }) {
                 onClick={() => setMenuPath('')}
                 href={href}
                 prefetch={false}
-                aria-current={sectionActive(path, href) ? 'page' : undefined}
-                className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-start text-sm font-bold ${sectionActive(path, href) ? 'bg-[#8e4deb]' : 'hover:bg-white/10'}`}
+                aria-current={activeSection === href ? 'page' : undefined}
+                className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-start text-sm font-bold ${activeSection === href ? 'bg-[#8e4deb]' : 'hover:bg-white/10'}`}
               >
                 <Icon className="size-4" />
                 {ar ? arabic : english}
