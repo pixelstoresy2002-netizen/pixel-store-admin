@@ -22,7 +22,12 @@ const codes: Record<string, string> = {
 };
 const fields: Record<string, string> = { 'Arabic name': 'الاسم بالعربية', 'English name': 'الاسم بالإنجليزية', 'Arabic description': 'الوصف بالعربية', 'English description': 'الوصف بالإنجليزية', Category: 'الفئة', Brand: 'العلامة التجارية', 'Variant value': 'قيمة الخيار', 'Variant axis name': 'اسم الخيار', 'Arabic attribute name': 'تعريف المواصفة بالعربية', 'English attribute name': 'تعريف المواصفة بالإنجليزية', 'Arabic attribute value': 'قيمة المواصفة بالعربية', 'English attribute value': 'قيمة المواصفة بالإنجليزية' };
 const messages: Record<string, string> = {
-  'Create the product before attaching images. Your draft is still here.': 'أنشئ المنتج قبل ربط الصور. مسودتك ما زالت موجودة.',
+  'The saved specification differs from the draft. Review the product before retrying.': 'المواصفة التي أعادها الخادم تختلف عن المسودة. راجع المنتج قبل إعادة المحاولة.',
+  'Apply or cancel the open specification before saving the product.': 'أضف المواصفة المفتوحة أو ألغِ تعديلها قبل حفظ المنتج.',
+  'The English translation differs from the saved specification. Check it or leave the English field blank to reuse the saved translation.': 'الترجمة الإنجليزية تختلف عن المواصفة المحفوظة. راجع الترجمة أو اترك الحقل الإنجليزي فارغاً لاستخدام الترجمة المحفوظة.',
+  'The specification matches could not be verified. Retry before saving.': 'تعذّر التحقق من المواصفات المطابقة. أعد المحاولة قبل الحفظ.',
+  'Creating a product with a gallery in one save is unavailable. Your draft is still here.': 'لا يمكن حالياً إنشاء المنتج ومعرض الصور بحفظ واحد. بقيت اختياراتك في المسودة.',
+  'A new gallery image cannot yet be linked to an option in the same save. Your draft is still here.': 'لا يمكن حالياً إضافة صورة جديدة للمعرض وربطها بخيار في نفس الحفظ. بقيت اختياراتك في المسودة.',
   'This specification already has a device field. Edit or clear the existing value first.': 'لهذه المواصفة قيمة في حقول الجهاز. عدّل القيمة الموجودة أو أفرغها أولاً.',
   'Specifications can only be saved on an existing product. Your draft is still here.': 'يمكن حفظ المواصفات بعد إنشاء المنتج فقط. مسودتك ما زالت موجودة.',
   'Enter a USD amount with at most two decimal places.': 'أدخل سعراً بالدولار بمنزلتين عشريتين كحد أقصى.',

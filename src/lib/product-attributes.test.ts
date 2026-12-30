@@ -268,3 +268,86 @@ test('overlapping device and shared fields retain both records and can be cleare
     { key: 'new', nameAr: 'الذاكرة', nameEn: 'Memory', valueAr: '32 GB', valueEn: '' },
   ] }), /device field/);
 });
+
+test('matching translated Arabic identities reuse canonical IDs without writing shared labels', async context => {
+  const current = { ...product, attributes: [attribute] };
+  const draft = draftFromProduct(current);
+  draft.attributes[0] = { ...draft.attributes[0], valueId: undefined, valueAr: '  سلكي  ', valueEn: ' WIRED ' };
+  const directory = [{ ...attribute, valueId: secondValueId, value: { ar: 'سلكي', en: 'Wired' } }];
+  context.mock.method(globalThis, 'fetch', async (url: string) => {
+    assert.match(String(url), /admin\/attributes\?page=1&limit=50$/);
+    return Response.json({ data: { items: directory, pagination: { page: 1, limit: 50, total: 1, totalPages: 1 } } });
+  });
+  const calls: unknown[] = [];
+  await saveProductDraft(current, draft, async (method, payload) => { calls.push([method, payload]); return current; },
+    undefined, undefined, async () => true);
+  assert.deepEqual(calls, [['PATCH', { id, expectedUpdatedAt: updatedAt, attributeConfiguration: {
+    items: [{ id: associationId, definitionId, valueId: secondValueId, sortOrder: 0 }], createMissing: false,
+  } }]]);
+});
+
+test('ambiguous matches, ignored translations and incomplete directory reads preserve the full draft before mutation', async context => {
+  const current = { ...product, attributes: [] };
+  const draft = draftFromProduct(current);
+  draft.attributes = [{ key:'new', nameAr:attribute.name.ar, valueAr:attribute.value.ar, nameEn:'Connectivity', valueEn:'Wireless' }];
+  let items = [attribute];
+  let total = 1;
+  context.mock.method(globalThis, 'fetch', async () => Response.json({ data: { items, pagination: { page:1, limit:50, total, totalPages:1 } } }));
+  for (const data of [
+    [ { ...attribute, value: { ...attribute.value, en:'Wired' } } ],
+    [ { ...attribute, name: { ...attribute.name, en:'Other' } } ],
+    [attribute, { ...attribute, definitionId:secondDefinitionId, valueId:secondValueId }],
+    [attribute, { ...attribute, valueId:secondValueId }],
+    [],
+  ]) {
+    items = data; total = Math.max(1, items.length);
+    let writes = 0;
+    await assert.rejects(saveProductDraft(current, draft, async () => { writes++; return current; }, undefined, undefined, async () => true),
+      (reason: unknown) => reason instanceof ProductSaveError && reason.draft === draft && /translation|could not be verified/.test(reason.message));
+    assert.equal(writes, 0);
+  }
+});
+
+test('an unapplied specification blocks product save in either mode without losing the in-progress row', async () => {
+  for (const current of [undefined, product]) {
+    const draft = current ? draftFromProduct(current) : emptyProductDraft();
+    draft.pendingSpecification = { key:'pending', nameAr:'مسودة', valueAr:'', nameEn:'', valueEn:'' };
+    let writes = 0;
+    await assert.rejects(saveProductDraft(current, draft, async () => { writes++; return product; }),
+      (reason: unknown) => reason instanceof ProductSaveError && reason.draft === draft && /Apply or cancel/.test(reason.message));
+    assert.equal(writes, 0);
+  }
+});
+
+test('translated entry checks later pages and leaves genuinely new names and values for atomic text creation', async context => {
+  const { resolveTranslatedSpecifications } = await import('./product-specifications.ts');
+  const pages: number[] = [];
+  context.mock.method(globalThis, 'fetch', async (url: string) => {
+    const page = Number(new URL(url).searchParams.get('page'));
+    pages.push(page);
+    const items = page === 2 ? [attribute] : Array.from({ length:50 }, (_, i) => ({
+      ...secondAttribute, valueId: '550e8400-e29b-41d4-a716-' + String(i + 100).padStart(12, '0'),
+      value: { ar:String(i), en:null },
+    }));
+    return Response.json({ data: { items, pagination:{ page, limit:50, total:51, totalPages:2 } } });
+  });
+  const matched = { nameAr:attribute.name.ar, valueAr:attribute.value.ar, valueEn:'Wireless', sortOrder:0 };
+  const fresh = { nameAr:'طول السلك', valueAr:'متران', nameEn:'Cable length', valueEn:'2 m', sortOrder:1 };
+  assert.deepEqual(await resolveTranslatedSpecifications([matched, fresh]), [{ definitionId, valueId, sortOrder:0 }, fresh]);
+  assert.deepEqual(pages, [1, 2]);
+});
+
+test('a concurrent canonical creation must return the requested translations before the save is confirmed', async context => {
+  context.mock.method(globalThis, 'fetch', async () => Response.json({ data:{ items:[], pagination:{ page:1, limit:50, total:0, totalPages:0 } } }));
+  const current = { ...product, attributes:[] };
+  const draft = draftFromProduct(current);
+  draft.attributeCreateMissing = true;
+  draft.attributes.push({ key:'new', nameAr:attribute.name.ar, nameEn:'Connectivity', valueAr:attribute.value.ar, valueEn:'Wireless' });
+  let writes = 0;
+  const different = { ...attribute, value:{ ar:attribute.value.ar, en:'Other' } };
+  await assert.rejects(saveProductDraft(current, draft, async () => { writes++; return { ...product, attributes:[different] }; }, undefined, undefined, async () => true),
+    (reason: unknown) => reason instanceof ProductSaveError && reason.draft === draft && (reason.reason as {code:string}).code === 'UNCONFIRMED_SAVE');
+  assert.equal(writes, 1);
+  const saved = { ...product, attributes:[attribute] };
+  assert.equal(await saveProductDraft(current, draft, async () => saved, undefined, undefined, async () => true), saved);
+});

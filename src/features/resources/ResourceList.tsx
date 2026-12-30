@@ -1,4 +1,8 @@
 'use client';
+import { ClearFilters } from '@/components/ClearFilters';
+import { EditIconButton } from '@/components/EditIconButton';
+import { TaxonomyNavigation } from './TaxonomyNavigation';
+import { PageHeader } from '@/components/PageHeader';
 import AdminSelect from '@/components/AdminSelect';
 import PaginationControls from '@/components/PaginationControls';
 import Link from 'next/link';
@@ -12,7 +16,7 @@ import {
 } from '@/lib/admin-resources';
 import { paginationState } from '@/lib/pagination';
 import { listPage, updateListUrl } from '@/hooks/use-management-route';
-import { titles, offerStates, apiFeedback, resourceBase, resourceCopy } from './presentation';
+import { isTaxonomy, organizationTitle, resourceNames, titles, offerStates, apiFeedback, resourceBase, resourceCopy } from './presentation';
 import SafeImage from '@/components/admin/SafeImage';
 import { formatPublicOfferUsd } from '@/lib/public-offers';
 import type { Language } from '@/types/api';
@@ -48,59 +52,33 @@ function TaxonomyDetails({
   const ar = lang === 'ar';
   const parent =
     kind === 'categories' && item.parentId ? rows.find((row) => row.id === item.parentId) ?? parents.get(String(item.parentId)) : undefined;
-  return (
-    <p className="mt-1 break-words text-xs text-slate-600">
-      {ar ? 'الترتيب' : 'Sort order'} {String(item.sortOrder)}
-      {kind === 'categories' && (
-        <>
-          {' '}
-          ·{' '}
-          {item.parentId ? (
-            <>
-              {ar ? 'الفئة الأب' : 'Parent category'}:{' '}
-              <bdi>{String(parent?.[ar ? 'nameAr' : 'nameEn'] || parent?.nameAr || parent?.nameEn || (ar ? 'الفئة غير متاحة' : 'Category unavailable'))}</bdi>
-            </>
-          ) : ar ? (
-            'فئة رئيسية'
-          ) : (
-            'Top-level category'
-          )}
-        </>
-      )}
-      {kind === 'use-case-tags' && Array.isArray(item.categoryIds) && (
-        <>
-          {' '}
-          · {ar ? 'الفئات المرتبطة' : 'Associated categories'}: {item.categoryIds.length
-            ? item.categoryIds.map((id: string) => {
-              const category = parents.get(id);
-              return String(category?.[ar ? 'nameAr' : 'nameEn'] || category?.nameAr || category?.nameEn ||
-                (parents.has(id) ? (ar ? 'فئة غير متاحة' : 'Category unavailable') : (ar ? 'جارٍ التحميل…' : 'Loading…')));
-            }).join(ar ? '، ' : ', ')
-            : ar ? 'لا توجد فئات مرتبطة' : 'No associated categories'}
-        </>
-      )}
-    </p>
-  );
+  if (kind === 'categories') return <p className="resource-meta">
+    {item.parentId === null ? (ar ? 'فئة رئيسية' : 'Main category') : <>
+      {ar ? 'ضمن: ' : 'Under: '}<bdi>{String(parent?.[ar ? 'nameAr' : 'nameEn'] || parent?.nameAr || parent?.nameEn ||
+        (parents.has(String(item.parentId)) ? (ar ? 'فئة غير متاحة' : 'Category unavailable') : (ar ? 'جارٍ تحميل اسم الفئة…' : 'Loading category name…')))}</bdi>
+      {parent?.isActive === false && (ar ? ' (غير فعّالة)' : ' (Inactive)')}
+    </>}
+  </p>;
+  if (kind !== 'use-case-tags' || !Array.isArray(item.categoryIds)) return null;
+  const roots = item.categoryIds.map((id: string) => parents.get(id)).filter(row => row?.parentId === null);
+  const names = roots.map(row => String(row?.[ar ? 'nameAr' : 'nameEn'] || row?.nameAr || row?.nameEn));
+  const loading = item.categoryIds.some((id: string) => !parents.has(id));
+  return <div className="resource-meta">
+    <p>{ar ? 'الفئات الرئيسية: ' : 'Main categories: '}{names.length ? names.slice(0,3).join(ar ? '، ' : ', ') :
+      loading ? (ar ? 'جارٍ التحميل…' : 'Loading…') : (ar ? 'لا توجد فئات رئيسية مؤكدة' : 'No confirmed main categories')}</p>
+    {names.length > 3 && <details><summary>{ar ? 'فئات رئيسية إضافية' : 'More main categories'} ({names.length-3})</summary>
+      <p>{names.slice(3).join(ar ? '، ' : ', ')}</p></details>}
+    {!loading && item.categoryIds.length > roots.length && <p>{ar ? 'علاقات مباشرة أخرى محفوظة' : 'Other direct associations retained'} ({item.categoryIds.length-roots.length})</p>}
+  </div>;
 }
 
-export function TaxonomyLinks({ lang }: { lang: Language }) {
-  return (
-    <nav className="flex flex-wrap gap-2">
-      {(['categories', 'brands', 'use-case-tags'] as const).map((kind) => (
-        <Link key={kind} prefetch={false} href={resourceBase(kind)} className="rounded border px-3 py-2">
-          {titles[kind][lang]}
-        </Link>
-      ))}
-    </nav>
-  );
-}
 export default function ResourceList({ kind }: { kind: ResourceKind }) {
   const { lang } = useDashboard();
   const route = useManagementRoute(resourceBase(kind));
   const page = listPage(route.params.get('page'));
-  const q = route.params.get('q') ?? '',
+  const q = kind === 'banners' ? '' : route.params.get('q') ?? '',
     status = route.params.get('status') ?? '',
-    bannerKind = route.params.get('kind') ?? '';
+    bannerKind = kind === 'banners' ? route.params.get('kind') ?? '' : '';
   const sequence = useRef(0);
   const [list, setList] = useState<ListData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -137,13 +115,14 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
       controller.abort();
     };
   }, [load]);
-  const directory = useProductDirectory((kind === 'offers' && !!list?.items.length) || (kind === 'use-case-tags' && !!list?.items.some(row => linkedCount(row) !== 0)));
+  const directory = useProductDirectory((kind === 'offers' && !!list?.items.length) || (kind === 'use-case-tags' && !!list?.items.some(row => linkedCount(row) !== 0)), kind === 'use-case-tags');
   const parents = useCategoryNames(kind === 'categories' && list ? list.items.flatMap(row =>
     typeof row.parentId === 'string' && !list.items.some(parent => parent.id === row.parentId) ? [row.parentId] : []) :
     kind === 'use-case-tags' && list ? list.items.flatMap(row => Array.isArray(row.categoryIds) ? row.categoryIds : []) : []);
   const query = route.params.toString();
   const from = resourceBase(kind) + (query ? '?' + query : '');
   const t = resourceCopy(lang);
+  const taxonomy = isTaxonomy(kind);
   const pages = paginationState(page, Math.min(10000, list?.pagination.totalPages ?? 0));
   function change(changes: Record<string, string | number>) {
     if (updateListUrl({ page: 1, ...changes })) {
@@ -153,11 +132,11 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
   }
   return (
     <section dir={lang === 'ar' ? 'rtl' : 'ltr'} className="space-y-4 text-start">
-      <h1 className="text-2xl font-black">{titles[kind][lang]}</h1>
-      {resourceBase(kind).startsWith('/taxonomy/') && <TaxonomyLinks lang={lang} />}
-      <div className="flex flex-wrap items-end gap-3">
+      <PageHeader title={(taxonomy ? organizationTitle : titles[kind])[lang]} />
+      {taxonomy && <TaxonomyNavigation lang={lang} />}
+      <div className="admin-filter-toolbar resource-toolbar">
         {kind !== 'banners' && (
-          <label className="text-sm font-semibold">
+          <label className="admin-filter-search">
             {kind === 'use-case-tags' ? (lang === 'ar' ? 'بحث في استخدامات المنتجات' : 'Search product uses') : (lang === 'ar' ? 'بحث' : 'Search')}
             <input
               maxLength={120}
@@ -203,22 +182,12 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
             </AdminSelect>
           </label>
         )}
-        <button
-          type="button"
-          disabled={!q && !status && !bannerKind}
-          onClick={() => change({ q: '', status: '', kind: '' })}
-          className="rounded border px-3 py-2 disabled:opacity-40"
-        >
-          {lang === 'ar' ? 'إعادة ضبط التصفية' : 'Reset filters'}
-        </button>
+        <ClearFilters lang={lang} active={Boolean(q || status || bannerKind)}
+          onClear={() => change(kind === 'banners' ? { status: '', kind: '' } : { q: '', status: '' })} />
+        <Link prefetch={false} href={route.link('new')} className="admin-action admin-action-primary">
+          {t.create} {resourceNames[kind][lang]}
+        </Link>
       </div>
-      <Link
-        prefetch={false}
-        href={route.link('new')}
-        className="inline-block rounded-lg bg-[#e86930] px-4 py-2 font-bold text-white"
-      >
-        {kind === 'use-case-tags' ? (lang === 'ar' ? 'إضافة استخدام' : 'Add product use') : t.create}
-      </Link>
       {loading ? (
         <p role="status">{t.loading}</p>
       ) : listError ? (
@@ -235,9 +204,9 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
         list && (
           <>
             {kind === 'offers' && list.items.length > 0 && <ReferenceStatus directory={directory} lang={lang} />}
-            <p className="text-sm text-slate-600">{lang === 'ar' ? 'عدد النتائج' : 'Results'}: {list.pagination.total.toLocaleString(lang)}</p>
+            <p role="status" className="resource-results">{lang === 'ar' ? 'عدد النتائج' : 'Results'}: {list.pagination.total.toLocaleString(lang)}</p>
             {list.items.length ? (
-              <ul className="space-y-2">
+              <ul className="resource-list">
                 {list.items.map((item) => {
                   const name =
                     (kind === 'brands'
@@ -252,10 +221,10 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
                   return (
                     <li
                       key={item.id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-white p-3"
+                      className="management-card resource-card"
                     >
                       {kind === 'banners' && (
-                        <div className="w-32">
+                        <div className="resource-thumbnail">
                           <SafeImage
                             key={String(item.imageUrl)}
                             url={String(item.imageUrl)}
@@ -264,24 +233,19 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
                           />
                         </div>
                       )}
-                      <div>
-                        <p className="font-bold" dir="auto">
-                          {String(name)}
-                        </p>
-                        <p className="break-all text-xs text-slate-500">
-                          {kind === 'offers'
-                            ? offerStates[String(item.state)][lang]
-                            : isActive
-                              ? t.active
-                              : t.inactive}
-                        </p>
+                      <div className="resource-content">
+                        <div className="resource-identity">
+                          <p className="font-bold" dir="auto">{String(name)}</p>
+                          <p className="resource-status">
+                            {kind === 'offers' ? offerStates[String(item.state)][lang] : isActive ? t.active : t.inactive}
+                          </p>
+                        </div>
                         {kind === 'banners' && (
                           <p className="text-xs text-slate-600">
-                            <bdi>{String(item.kind)}</bdi> · {lang === 'ar' ? 'الترتيب' : 'Sort order'}{' '}
-                            {String(item.sortOrder)}
+                            <bdi>{String(item.kind)}</bdi>
                           </p>
                         )}
-                        {(kind === 'categories' || kind === 'brands' || kind === 'use-case-tags') && (
+                        {(kind === 'categories' || kind === 'use-case-tags') && (
                           <TaxonomyDetails kind={kind} item={item} rows={list.items} parents={parents} lang={lang} />
                         )}
                         {kind === 'offers' && directory.result && directory.result !== 'error' && <p><bdi>{linkedName || (lang === 'ar' ? 'المنتج غير متاح' : 'Product unavailable')}</bdi></p>}
@@ -321,14 +285,8 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
                           </div>
                         )}
                       </div>
-                      <Link
-                        prefetch={false}
-                        href={route.link(item.id + '/edit')}
-                        aria-label={[t.edit + ' ' + String(name), linkedName].filter(Boolean).join(' — ')}
-                        className="font-bold text-[#d75b24] underline disabled:opacity-40"
-                      >
-                        {t.edit}
-                      </Link>
+                      <EditIconButton href={route.link(item.id + '/edit')}
+                        label={[`${t.edit} ${resourceNames[kind][lang]} — ${name}`, linkedName].filter(Boolean).join(' — ')} />
                     </li>
                   );
                 })}

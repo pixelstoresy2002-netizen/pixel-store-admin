@@ -2,13 +2,24 @@ import { ApiError } from '@/lib/api';
 import type { Language } from '@/types/api';
 import type { ResourceKind } from '@/lib/admin-resources';
 export const titles: Record<ResourceKind, Record<Language, string>> = {
-  categories: { ar: 'الفئات والفئات الفرعية', en: 'Categories and subcategories' },
+  categories: { ar: 'الفئات', en: 'Categories' },
   brands: { ar: 'العلامات التجارية', en: 'Brands' },
   'use-case-tags': { ar: 'استخدامات المنتجات', en: 'Product Uses' },
   offers: { ar: 'العروض', en: 'Offers' },
   banners: { ar: 'البانرات', en: 'Banners' },
   services: { ar: 'الخدمات', en: 'Services' },
 };
+export const organizationTitle = { ar: 'تنظيم المنتجات', en: 'Product Organization' };
+export const taxonomyKinds = ['categories', 'brands', 'use-case-tags'] as const;
+export const resourceNames: Record<ResourceKind, Record<Language, string>> = {
+  categories: { ar: 'فئة', en: 'category' }, brands: { ar: 'علامة تجارية', en: 'brand' },
+  'use-case-tags': { ar: 'استخدام منتج', en: 'product use' }, offers: { ar: 'عرض', en: 'offer' },
+  banners: { ar: 'بانر', en: 'banner' }, services: { ar: 'خدمة', en: 'service' },
+};
+export const taxonomyEditNamesAr = { categories: 'الفئة', brands: 'العلامة التجارية', 'use-case-tags': 'استخدام المنتج' };
+export function isTaxonomy(kind: ResourceKind): kind is typeof taxonomyKinds[number] {
+  return taxonomyKinds.some(section => section === kind);
+}
 export const offerStates: Record<string, Record<Language, string>> = {
   DISABLED: { ar: 'معطّل', en: 'Disabled' },
   SCHEDULED: { ar: 'مجدول', en: 'Scheduled' },

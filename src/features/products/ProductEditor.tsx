@@ -5,7 +5,8 @@ import AdminSelect from '@/components/AdminSelect';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useDashboard } from '@/providers/dashboard';
 import { useManagementRoute } from '@/hooks/use-management-route';
-import { EditorBack } from '@/components/EditorBack';
+import { PageHeader, pageTitleId } from '@/components/PageHeader';
+import { FormActions } from '@/components/FormActions';
 import { RecordLoader } from '@/components/RecordLoader';
 import { productEditorData } from './data';
 import { recordId } from '@/lib/admin-routing';
@@ -13,6 +14,7 @@ import { Field, inputClass, stockStatuses, categoryLabel } from './fields';
 import { ApiError, apiRequest } from '@/lib/api';
 import {
   draftFromProduct,
+  changeProductGallery, optionImageKey, productGalleryOrder, selectOptionImage,
   emptyProductDraft,
   ProductSaveError,
   saveProductDraft,
@@ -59,16 +61,13 @@ function ProductForm({
   const errorId = useId();
   const categories = references?.categories ?? [];
   const brands = references?.brands ?? [];
-  const images = product?.images ?? [];
-  const variantImages = draft.gallery
-    ? draft.gallery.flatMap((entry) => {
-        const image = images.find((candidate) => candidate.id === entry.id);
-        return image ? [image] : [];
-      })
-    : images;
+  const gallery = productGalleryOrder(draft);
+  const optionInputId = (key: string) => headingId + '-option-image-' + key;
   const supportsVariants = !product || Boolean(product.variants);
-  const set = <K extends keyof ProductDraft>(key: K, value: ProductDraft[K]) =>
-    onChange({ ...draft, [key]: value });
+  const set = <K extends keyof ProductDraft>(key: K, value: ProductDraft[K]) => {
+    const next = { ...draft, gallery, [key]: value };
+    onChange({ ...next, gallery: productGalleryOrder(next) });
+  };
   const setVariant = (key: string, change: Partial<VariantDraft>) =>
     set(
       'variants',
@@ -84,35 +83,14 @@ function ProductForm({
   return (
     <form
       noValidate
-      aria-labelledby={headingId}
+      aria-labelledby={pageTitleId}
       aria-describedby={error ? errorId : undefined}
       dir={lang === 'ar' ? 'rtl' : 'ltr'}
       onSubmit={onSave}
-      className="space-y-5 rounded-xl border border-[#8e4deb]/30 bg-white p-5 text-start shadow-sm"
+      className="management-card editor-card space-y-5 text-start"
     >
       <fieldset disabled={saving || uploading} aria-busy={saving || uploading} className="min-w-0 space-y-5 border-0 p-0">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 id={headingId} className="text-lg font-black">
-              {product
-                ? lang === 'ar'
-                  ? 'تعديل المنتج'
-                  : 'Edit product'
-                : lang === 'ar'
-                  ? 'إضافة منتج'
-                  : 'Add product'}
-            </h2>
-            {product && <p dir="auto" className="text-sm text-slate-600">{product.name[lang] || product.name.ar}</p>}
-          </div>
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={saving}
-            className="rounded-lg border px-3 py-2 text-sm"
-          >
-            {lang === 'ar' ? 'إلغاء' : 'Cancel'}
-          </button>
-        </div>
+        {product && <p dir="auto" className="font-bold">{product.name[lang] || product.name.ar}</p>}
         {error && (
           <div
             role="alert"
@@ -284,8 +262,8 @@ function ProductForm({
               <h3 className="font-bold">{lang === 'ar' ? 'خيارات المنتج' : 'Product options'}</h3>
               <p className="text-xs text-slate-500">
                 {lang === 'ar'
-                  ? 'مثلاً: سعات مختلفة، لكل سعة سعر وتوفّر خاصان.'
-                  : 'For example, offer different storage capacities, each with its own price and availability.'}
+                  ? 'أضف خيارات للمنتج إذا كان متوفراً بألوان أو أحجام أو مواصفات مختلفة.'
+                  : 'Add options if this product comes in different colors, sizes, or specifications.'}
               </p>
             </div>
             <label className="flex items-center gap-2 text-sm font-bold">
@@ -296,6 +274,7 @@ function ProductForm({
                 onChange={(event) =>
                   onChange({
                     ...draft,
+                    gallery,
                     variantsEnabled: event.target.checked,
                     isActive: product ? draft.isActive : !event.target.checked,
                   })
@@ -325,7 +304,7 @@ function ProductForm({
             <div className="mt-4 space-y-3">
               {draft.variantsEnabled && (
                 <Field
-                  label={lang === 'ar' ? 'اسم الخيار * (مثلاً السعة)' : 'Option name * (for example, Capacity)'}
+                  label={lang === 'ar' ? 'اسم الخيار *' : 'Option name *'}
                 >
                   <input
                     dir="auto"
@@ -387,34 +366,27 @@ function ProductForm({
                         ))}
                       </AdminSelect>
                     </Field>
-                    {product && <Field label={lang === 'ar' ? 'صورة خاصة بالخيار' : 'Image override'}>
+                    <Field controlId={optionInputId(variant.key)} label={lang === 'ar' ? 'صورة هذا الخيار' : 'Option image'}>
                       <AdminSelect lang={lang}
-                        value={variant.imageId}
-                        onChange={(event) => setVariant(variant.key, { imageId: event.target.value })}
+                        value={optionImageKey(variant)}
+                        onChange={(event) => onChange(selectOptionImage(draft, variant.key, event.target.value))}
                         className={inputClass}
                       >
                         <option value="">
-                          {lang === 'ar' ? 'استخدام صور المنتج' : 'Use product gallery'}
+                          {lang === 'ar' ? 'استخدام الصورة الرئيسية' : 'Use main image'}
                         </option>
-                        {variant.imageId && !variantImages.some((image) => image.id === variant.imageId) && (
+                        {variant.imageId && !gallery?.some((image) => image.id === variant.imageId) && (
                           <option value={variant.imageId}>
                             {lang === 'ar' ? 'الصورة الحالية' : 'Current image'}
                           </option>
                         )}
-                        {variantImages.map((image, imageIndex) => (
-                          <option key={image.id} value={image.id}>
-                            {lang === 'ar' ? 'الصورة' : 'Image'} {imageIndex + 1}
+                        {gallery?.map((image, imageIndex) => (
+                          <option key={image.key} value={image.key}>
+                            {lang === 'ar' ? 'الصورة' : 'Image'} {imageIndex + 1}{(lang === 'ar' ? image.altAr : image.altEn) ? ' · ' + (lang === 'ar' ? image.altAr : image.altEn) : ''}
                           </option>
                         ))}
                       </AdminSelect>
-                      {draft.gallery?.some((item) => item.mediaId) && (
-                        <span className="text-xs text-slate-500">
-                          {lang === 'ar'
-                            ? 'احفظ المعرض أولاً لتعيين صورة جديدة للخيار.'
-                            : 'Save the gallery before assigning a new image to a variant.'}
-                        </span>
-                      )}
-                    </Field>}
+                    </Field>
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                     {!variant.id && <label className="flex items-center gap-2">
@@ -488,7 +460,7 @@ function ProductForm({
                       },
                     ])
                   }
-                  className="rounded-lg border border-[#8e4deb] px-3 py-2 text-sm font-bold text-[#8e4deb]"
+                  className="admin-action admin-action-secondary"
                 >
                   {lang === 'ar' ? 'إضافة خيار' : 'Add option'}
                 </button>
@@ -499,13 +471,14 @@ function ProductForm({
         <ProductAttributesEditor product={product} draft={draft} lang={lang} onChange={onChange} />
         <GalleryEditor
             productGallery creating={!product} ownerId={unconfirmed ? undefined : ownerId} onUploadBusy={onUploadBusy}
-            protectedIds={draft.variants.flatMap(variant => variant.imageId ? [variant.imageId] : [])}
+            usedImageKeys={draft.variants.map(optionImageKey)}
+            savedImageIds={product?.variants?.items.flatMap(option => option.imageId ? [option.imageId] : [])}
             lang={lang}
-            value={draft.gallery}
+            value={gallery}
             originalImages={product?.images ?? []}
-            onChange={(gallery) => onChange({ ...draft, gallery })}
+            onChange={(displayed) => onChange(changeProductGallery(draft, displayed))}
           />
-        <ProductTagPicker categoryId={draft.categoryId} creating={!product} initialTags={product?.useCaseTags}
+        <ProductTagPicker categoryId={draft.categoryId} categories={categories} creating={!product} initialTags={product?.useCaseTags}
           lang={lang} value={draft.useCaseTagIds} onChange={(useCaseTagIds) => onChange({ ...draft, useCaseTagIds })} />
         {product && draft.merchandising && (
           <section className="space-y-3 rounded-xl border p-4">
@@ -535,33 +508,21 @@ function ProductForm({
             </div>
           </section>
         )}
-        <button
-          disabled={saving || unconfirmed || (!product && !references)}
-          className="rounded-lg bg-[#111318] px-5 py-2 text-sm font-bold text-white disabled:opacity-50"
-        >
-          {saving
-            ? lang === 'ar'
-              ? 'جارٍ الحفظ…'
-              : 'Saving…'
-            : product
-              ? lang === 'ar'
-                ? 'حفظ التغييرات'
-                : 'Save changes'
-              : lang === 'ar'
-                ? 'إنشاء المنتج'
-                : 'Create product'}
-        </button>
+        <FormActions lang={lang} saving={saving} saveDisabled={uploading || unconfirmed || (!product && !references)}
+          saveLabel={!product ? (lang === 'ar' ? 'إنشاء المنتج' : 'Create product') : undefined}
+          discardDisabled={uploading} onDiscard={onCancel} />
       </fieldset>
     </form>
   );
 }
 
 export default function ProductEditor({ id }: { id?: string }) {
+  const { lang } = useDashboard();
   const load = useCallback((signal: AbortSignal) => productEditorData(id, signal), [id]);
   const route = useManagementRoute('/products');
   return (
     <>
-      <EditorBack href={route.back} />
+      <PageHeader href={route.back} title={id ? (lang === 'ar' ? 'تعديل المنتج' : 'Edit product') : (lang === 'ar' ? 'إضافة منتج' : 'Add product')} />
       <RecordLoader key={id ?? 'new'} load={load}>
         {(data) => <EditProduct product={data.product} references={data.references} finish={route.finish} />}
       </RecordLoader>

@@ -1,4 +1,5 @@
 'use client';
+import { PageHeader } from '@/components/PageHeader';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { dashboardOverview, fetchAnalytics, type AdminAnalytics } from '@/lib/dashboard-overview';
@@ -67,7 +68,7 @@ export default function DashboardOverview() {
         };
   return (
     <section dir={lang === 'ar' ? 'rtl' : 'ltr'} className="text-start">
-      <h1 className="text-2xl font-black">{content.title}</h1>
+      <PageHeader title={content.title} />
       {loading ? (
         <p role="status" className="mt-4">
           {t.loading}

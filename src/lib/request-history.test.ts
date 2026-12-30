@@ -83,6 +83,7 @@ test('request filters send only documented parameters', () => {
   assert.deepEqual(Object.fromEntries(new URLSearchParams(requestListQuery(2, '  Ada  ', 'NEW'))), { page: '2', limit: '7', q: 'Ada', status: 'NEW' });
   assert.deepEqual(Object.fromEntries(new URLSearchParams(requestListQuery(1, ' ', ''))), { page: '1', limit: '7' });
   assert.equal(hasRequestFilters('', ''), false);
+  assert.equal(hasRequestFilters('  ', ''), false);
   assert.equal(hasRequestFilters('', 'NEW'), true);
   assert.equal(hasRequestFilters('Ada', ''), true);
 });

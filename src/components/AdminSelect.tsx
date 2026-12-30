@@ -1,6 +1,6 @@
 'use client';
 
-import { Children, isValidElement, useState, useSyncExternalStore, type ReactNode, type KeyboardEvent, type SelectHTMLAttributes } from 'react';
+import { Children, Fragment, isValidElement, useState, useSyncExternalStore, type ReactNode, type KeyboardEvent, type SelectHTMLAttributes } from 'react';
 import { Combobox, ComboboxButton, ComboboxInput, ComboboxOption, ComboboxOptions, Listbox, ListboxButton, ListboxOption, ListboxOptions } from '@headlessui/react';
 import { Check, ChevronDown } from 'lucide-react';
 import type { Language } from '@/types/api';
@@ -14,7 +14,9 @@ type Option = { value: string; text: string; disabled?: boolean };
 
 export function selectOptions(children: ReactNode): Option[] {
   return Children.toArray(children).flatMap(child => {
-    if (!isValidElement<{ value: string; disabled?: boolean; children: ReactNode }>(child) || child.type !== 'option') return [];
+    if (!isValidElement<{ value: string; disabled?: boolean; children: ReactNode }>(child)) return [];
+    if (child.type === Fragment) return selectOptions(child.props.children);
+    if (child.type !== 'option') return [];
     return [{ value: child.props.value, disabled: child.props.disabled, text: Children.toArray(child.props.children).join('') }];
   });
 }

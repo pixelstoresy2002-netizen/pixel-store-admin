@@ -23,8 +23,8 @@ export function normalizeAttributeReferences(value: unknown): AttributeReference
   return { items: value.items, pagination: { page: page as number, limit: limit as number, total: total as number, totalPages: totalPages as number } };
 }
 
-export async function fetchAttributeReferences(page: number, signal?: AbortSignal): Promise<AttributeReferences> {
+export async function fetchAttributeReferences(page: number, signal?: AbortSignal, limit = selectorPageSize): Promise<AttributeReferences> {
   if (!Number.isSafeInteger(page) || page < 1 || page > 10000) throw new InvalidAttributeReferences('Invalid attribute reference page');
-  const response = await apiRequest<unknown>(`/api/admin/attributes?page=${page}&limit=${selectorPageSize}`, {}, signal);
+  const response = await apiRequest<unknown>(`/api/admin/attributes?page=${page}&limit=${limit}`, {}, signal);
   return normalizeAttributeReferences(response.data);
 }

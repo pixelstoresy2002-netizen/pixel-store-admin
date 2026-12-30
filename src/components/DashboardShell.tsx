@@ -9,14 +9,14 @@ import { useLoginTransition } from '@/providers/login-transition';
 import { DashboardContext } from '@/providers/dashboard';
 import { useDraftNavigation } from '@/hooks/use-draft-navigation';
 import { sectionActive } from '@/lib/admin-routing';
+import { organizationTitle } from '@/features/resources/presentation';
 import type { Language } from '@/types/api';
 
 const sections = [
   ['/', 'نظرة عامة', 'Overview', LayoutDashboard],
   ['/products', 'المنتجات', 'Products', Boxes],
   ['/requests', 'طلبات العملاء', 'Customer requests', FileText],
-  ['/taxonomy', 'الفئات والعلامات', 'Categories & brands', Tags],
-  ['/taxonomy/use-case-tags', 'استخدامات المنتجات', 'Product Uses', Tags],
+  ['/taxonomy', organizationTitle.ar, organizationTitle.en, Tags],
   ['/offers', 'العروض', 'Offers', Tags],
   ['/banners', 'البانرات', 'Banners', Menu],
   ['/services', 'الخدمات', 'Services', Wrench],

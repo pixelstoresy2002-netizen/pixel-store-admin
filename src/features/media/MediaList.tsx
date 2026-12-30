@@ -1,4 +1,5 @@
 'use client';
+import { PageHeader } from '@/components/PageHeader';
 import PaginationControls from '@/components/PaginationControls';
 import { mediaLabel } from '@/lib/media-label';
 import { useCallback, useEffect, useId, useState, useRef } from 'react';
@@ -59,17 +60,15 @@ export default function MediaList() {
   const pages = paginationState(page, Math.min(10000, data?.pagination.totalPages ?? 0));
   return (
     <section dir={lang === 'ar' ? 'rtl' : 'ltr'} className="space-y-4 text-start">
-      <h1 id={titleId} className="text-2xl font-black">
-        {t.title}
-      </h1>
+      <PageHeader id={titleId} title={t.title} />
       <p role="note" className="text-sm text-slate-600">
         {t.note}
       </p>
-      <Link prefetch={false} href={route.link('upload')} className="font-bold underline">
+      <Link prefetch={false} href={route.link('upload')} className="admin-action admin-action-primary">
         {t.upload}
       </Link>
       {receipt.item && (
-        <div role="status" className="rounded-lg border bg-white p-3 text-sm">
+        <div role="status" className="management-card p-3 text-sm">
           <strong>{lang === 'ar' ? 'تأكّد حفظ الصورة' : 'Image saved'}</strong>
           <p>
             {receipt.item.mimeType} · {receipt.item.sizeBytes} B
@@ -80,7 +79,7 @@ export default function MediaList() {
         </div>
       )}
       {!error && (
-        <button type="button" disabled={loading} onClick={() => void load()} className="rounded border px-2">
+        <button type="button" disabled={loading} onClick={() => void load()} className="admin-action admin-action-secondary">
           {t.retry}
         </button>
       )}
@@ -105,7 +104,7 @@ export default function MediaList() {
       ) : error || !data ? null : data.items.length ? (
         <ul className="space-y-2">
           {data.items.map((item, index) => (
-            <li key={item.id} className="rounded-lg border bg-white p-3 text-sm">
+            <li key={item.id} className="management-card p-3 text-sm">
               <div className="mb-2 max-w-48">
                 <SafeImage key={`${item.id}:${item.url}`} url={item.url} alt="" lang={lang} />
               </div>

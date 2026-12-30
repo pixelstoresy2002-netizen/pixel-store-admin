@@ -28,9 +28,10 @@ import ServiceContentEditor from '@/components/admin/ServiceContentEditor';
 import SafeImage from '@/components/admin/SafeImage';
 import ReadyMediaPicker from '@/components/admin/ReadyMediaPicker';
 import { findRecord } from '@/lib/admin-routing';
-import { EditorBack } from '@/components/EditorBack';
+import { PageHeader, pageTitleId } from '@/components/PageHeader';
+import { FormActions } from '@/components/FormActions';
 import { RecordLoader } from '@/components/RecordLoader';
-import { titles, apiFeedback, errorMessages, reloadCodes, resourceBase, resourceCopy } from './presentation';
+import { isTaxonomy, taxonomyEditNamesAr, resourceNames, apiFeedback, errorMessages, reloadCodes, resourceBase, resourceCopy } from './presentation';
 import { useDashboard } from '@/providers/dashboard';
 import { useManagementRoute } from '@/hooks/use-management-route';
 import { linkedCount, LinkedProducts, productLabel, ReferenceStatus, useProductDirectory } from '@/features/products/ProductReferences';
@@ -60,6 +61,8 @@ function initialEditor(kind: ResourceKind, item?: ResourceRecord) {
   };
 }
 export default function ResourceEditor({ kind, id }: { kind: ResourceKind; id?: string }) {
+  const { lang } = useDashboard();
+  const t = resourceCopy(lang);
   const route = useManagementRoute(resourceBase(kind));
   const load = useCallback(
     async (signal: AbortSignal) => {
@@ -77,9 +80,16 @@ export default function ResourceEditor({ kind, id }: { kind: ResourceKind; id?: 
   );
   return (
     <>
-      <EditorBack href={route.back} />
+      <PageHeader href={route.back} title={`${id ? t.edit : t.create} ${id && lang === 'ar' && isTaxonomy(kind)
+        ? taxonomyEditNamesAr[kind]
+        : resourceNames[kind][lang]}`} />
       <RecordLoader key={kind + (id ?? 'new')} load={load}>
-        {(result) => <ResourceForm kind={kind} item={result.item} finish={route.finish} />}
+        {({ item }) => <>
+          {item && isTaxonomy(kind) && <p className="text-sm text-slate-600"><bdi>{String(
+            kind === 'brands' ? item.name : item[lang === 'ar' ? 'nameAr' : 'nameEn'] || item.nameAr || item.nameEn
+          )}</bdi></p>}
+          <ResourceForm kind={kind} item={item} finish={route.finish} />
+        </>}
       </RecordLoader>
     </>
   );
@@ -95,10 +105,9 @@ function ResourceForm({
 }) {
   const { lang, ownerId, setDirty, setBusy } = useDashboard();
   const route = useManagementRoute(resourceBase(kind));
-  const directory = useProductDirectory((kind === 'offers' && !!item) || (kind === 'use-case-tags' && !!item && linkedCount(item) !== 0));
+  const directory = useProductDirectory((kind === 'offers' && !!item) || (kind === 'use-case-tags' && !!item && linkedCount(item) !== 0), kind === 'use-case-tags');
   const products = directory.result && directory.result !== 'error' ? directory.result.products : [];
   const offerProduct = products.find(product => product.id === item?.productId);
-  const editorTitleId = useId();
   const editorErrorId = useId();
   const [editor, updateEditor] = useState(() => initialEditor(kind, item));
   function setEditor(next: typeof editor) {
@@ -123,6 +132,10 @@ function ResourceForm({
   const reloadOnClose =
     saveError instanceof ResourceMutationUncertain ||
     (saveError instanceof ApiError && reloadCodes.has(saveError.code ?? ''));
+  const savedImage = typeof item?.imageUrl === 'string' ? item.imageUrl : '';
+  const hasSavedImage = Boolean(savedImage || item?.imagePublicId);
+  const preview = String(editor.draft.__previewUrl || (editor.draft.__clearMedia ? '' : savedImage));
+  const hasImage = Boolean(preview || (!editor.draft.__clearMedia && hasSavedImage));
   function close() {
     if (!savingRef.current && !uploadRef.current) finish();
   }
@@ -157,18 +170,15 @@ function ResourceForm({
   return (
     <form
       onChangeCapture={() => setDirty(true)}
-      aria-labelledby={editorTitleId}
+      aria-labelledby={pageTitleId}
       aria-describedby={saveError ? editorErrorId : undefined}
       aria-busy={saving || uploading}
       onSubmit={submit}
-      className="space-y-3 rounded-xl border bg-white p-4"
+      className="management-card editor-card space-y-3"
     >
-      <h2 id={editorTitleId} className="font-bold">
-        {editor.item ? t.edit : t.create} · {titles[kind][lang]}
-      </h2>
       {kind === 'use-case-tags' && <p className="text-sm text-slate-600">{lang === 'ar'
-        ? 'اختاري الفئات التي سيظهر لها هذا الاستخدام في نموذج المنتج.'
-        : 'Choose the categories that should offer this use in the product form.'}</p>}
+        ? 'اختاري الفئات الرئيسية لهذا الاستخدام. سيشمل فروعها بعد تفعيل التوريث في الخادم. تُدار روابط المنتجات من نموذج المنتج.'
+        : 'Choose the main categories for this use. Their subcategories will be included when the server supports inheritance. Manage product assignments in the product editor.'}</p>}
       {kind === 'use-case-tags' && item && <LinkedProducts directory={directory} lang={lang} item={item}
         from={resourceBase(kind) + '/' + item.id + '/edit' + (route.params.size ? '?' + route.params.toString() : '')} />}
       {kind === 'offers' && (
@@ -233,6 +243,26 @@ function ResourceForm({
                   setEditor({ ...editor, draft: { ...editor.draft, [field.key]: ids.join(', ') } })
                 }
               />
+            ) : field.key === 'mediaId' && kind === 'categories' ? (
+              <fieldset key={field.key} className="min-w-0 space-y-2">
+                <legend className="text-sm font-semibold">{lang === 'ar' ? 'صورة الفئة' : 'Category image'}</legend>
+                {editor.draft.parentId && <p className="text-xs text-slate-600">{lang === 'ar'
+                  ? 'تظهر الصورة في اختصار الفئة الفرعية ضمن الكتالوج.'
+                  : 'Shown on this subcategory’s quick-browse tile in the catalog.'}</p>}
+                {hasImage && <div className="w-28"><SafeImage key={preview} url={preview}
+                  alt={lang === 'ar' ? 'صورة الفئة المختارة' : 'Selected category image'} lang={lang} /></div>}
+                <ReadyMediaPicker lang={lang} singleImageLabel={hasImage ? (lang === 'ar' ? 'تغيير الصورة' : 'Change image') : (lang === 'ar' ? 'اختيار صورة' : 'Choose image')}
+                  selectedIds={editor.draft.mediaId ? [String(editor.draft.mediaId)] : []} selectedUrls={preview ? [preview] : []}
+                  onSelect={media => setEditor({ ...editor, draft: { ...editor.draft, mediaId: media.id, __previewUrl: media.url ?? '', __clearMedia: false } })} />
+                {hasImage && <button type="button" className="admin-action admin-action-secondary"
+                  onClick={() => setEditor({ ...editor, draft: { ...editor.draft, mediaId: '', __previewUrl: '', __clearMedia: hasSavedImage } })}>
+                  {lang === 'ar' ? 'إزالة الصورة' : 'Remove image'}
+                </button>}
+                {hasSavedImage && (editor.draft.__clearMedia || editor.draft.mediaId) && <button type="button" className="underline"
+                  onClick={() => setEditor({ ...editor, draft: { ...editor.draft, mediaId: '', __previewUrl: '', __clearMedia: false } })}>
+                  {lang === 'ar' ? 'استعادة الصورة الأصلية' : 'Restore original image'}
+                </button>}
+              </fieldset>
             ) : field.key === 'mediaId' ? (
               <fieldset key={field.key} className="min-w-0 space-y-2">
                 <legend className="text-sm font-semibold">{lang === 'ar' ? 'الصورة' : 'Image'}</legend>
@@ -335,22 +365,6 @@ function ResourceForm({
             ),
           )}
       </fieldset>
-      {kind === 'categories' && editor.item && (
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            disabled={saving || uploading}
-            checked={editor.draft.__clearMedia === true}
-            onChange={(event) =>
-              setEditor({
-                ...editor,
-                draft: { ...editor.draft, __clearMedia: event.target.checked, mediaId: '', __previewUrl: '' },
-              })
-            }
-          />
-          {lang === 'ar' ? 'إزالة صورة الفئة الحالية' : 'Remove current category image'}
-        </label>
-      )}
       {kind === 'services' && (
         <fieldset disabled={saving || uploading} className="border-0 p-0">
           <GalleryEditor creating={!editor.item} ownerId={saveError instanceof ResourceMutationUncertain ? undefined : ownerId}
@@ -378,22 +392,8 @@ function ResourceForm({
           />
         </fieldset>
       )}
-      <div className="flex gap-2">
-        <button
-          disabled={saving || uploading || saveError instanceof ResourceMutationUncertain}
-          className="rounded bg-[#111318] px-4 py-2 font-bold text-white disabled:opacity-40"
-        >
-          {saving ? t.saving : t.save}
-        </button>
-        <button
-          type="button"
-          disabled={saving || uploading}
-          onClick={close}
-          className="rounded border px-4 py-2 disabled:opacity-40"
-        >
-          {t.cancel}
-        </button>
-      </div>
+      <FormActions lang={lang} saving={saving} saveDisabled={uploading || saveError instanceof ResourceMutationUncertain}
+        discardDisabled={uploading} onDiscard={close} />
     </form>
   );
 }

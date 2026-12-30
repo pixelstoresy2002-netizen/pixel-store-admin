@@ -12,7 +12,8 @@ import {
 } from '@/lib/admin-media';
 
 import { RecordLoader } from '@/components/RecordLoader';
-import { EditorBack } from '@/components/EditorBack';
+import { PageHeader, pageTitleId } from '@/components/PageHeader';
+import { FormActions } from '@/components/FormActions';
 import { useDashboard } from '@/providers/dashboard';
 import { useManagementRoute } from '@/hooks/use-management-route';
 import { useUploadReceipt } from './UploadReceipt';
@@ -20,10 +21,11 @@ import { mediaCopy } from './copy';
 import { uploadMessage } from '@/lib/media-upload-message';
 const checkAccess = (signal: AbortSignal) => fetchMedia(1, signal);
 export default function MediaUpload() {
+  const { lang } = useDashboard();
   const route = useManagementRoute('/media');
   return (
     <>
-      <EditorBack href={route.back} />
+      <PageHeader href={route.back} title={mediaCopy(lang).upload} />
       <RecordLoader load={checkAccess}>{() => <UploadForm />}</RecordLoader>
     </>
   );
@@ -39,7 +41,6 @@ function UploadForm() {
     },
     [setDirty, onEditingChange],
   );
-  const titleId = useId();
   const errorId = useId();
   const [file, setFile] = useState<File | null>(null);
   const [attempt, setAttempt] = useState<Awaited<ReturnType<typeof prepareUpload>> | null>(null);
@@ -98,18 +99,15 @@ function UploadForm() {
   const t = mediaCopy(lang);
   return (
     <section dir={lang === 'ar' ? 'rtl' : 'ltr'} className="space-y-4 text-start">
-      <h1 id={titleId} className="text-2xl font-black">
-        {t.upload}
-      </h1>
       <p role="note" className="text-sm text-slate-600">
         {t.note}
       </p>
       <form
-        aria-labelledby={titleId}
+        aria-labelledby={pageTitleId}
         aria-describedby={uploadError ? errorId : undefined}
         aria-busy={uploading}
         onSubmit={submit}
-        className="space-y-3 rounded-xl border bg-white p-4"
+        className="management-card editor-card space-y-3"
       >
         <label className="block text-sm font-semibold">
           {t.file}
@@ -122,12 +120,6 @@ function UploadForm() {
             className="mt-2 block w-full"
           />
         </label>
-        <button
-          disabled={!attempt || uploading || Boolean(attempt.block)}
-          className="rounded bg-[#111318] px-4 py-2 font-bold text-white disabled:opacity-40"
-        >
-          {uploading ? t.uploading : t.upload}
-        </button>
         {file && !attempt && !uploadError && (
           <p role="status">{lang === 'ar' ? 'جارٍ فحص الملف…' : 'Checking the file…'}</p>
         )}
@@ -154,9 +146,8 @@ function UploadForm() {
               : 'Manual reconciliation complete: enable same-key retry'}
           </button>
         )}
-        <button type="button" disabled={uploading} onClick={route.finish} className="ms-2 underline">
-          {lang === 'ar' ? 'إلغاء' : 'Cancel'}
-        </button>
+        <FormActions lang={lang} saving={uploading} saveLabel={t.upload} pendingLabel={t.uploading}
+          saveDisabled={!attempt || Boolean(attempt.block)} onDiscard={route.finish} />
       </form>
     </section>
   );

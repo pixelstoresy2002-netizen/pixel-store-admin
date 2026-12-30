@@ -43,7 +43,7 @@ export default function ProductPicker({ value, lang, onChange }: {
     <legend className="text-sm font-semibold">{label} *</legend>
     {selection?.id === value && <p className="text-sm">{ar ? 'المنتج المختار' : 'Selected product'} · <bdi>{productLabel(selection, lang)}</bdi></p>}
     <label className="block text-sm">{ar ? 'بحث عن منتج' : 'Search products'}
-      <input type="search" value={query} maxLength={120} className="mt-1 w-full rounded-lg border p-2"
+      <input type="search" value={query} maxLength={120} className="mt-1 block w-full max-w-80 rounded-lg border p-2"
         onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }} onChange={event => {
         setResult(null); setPage(1); setQuery(event.target.value);
       }} />

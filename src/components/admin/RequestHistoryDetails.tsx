@@ -6,19 +6,20 @@ const labels = {
   ar: { selection: 'الخيار المحدد وقت الطلب', variantId: 'معرّف الخيار', usd: 'السعر بالدولار وقت الطلب', syp: 'السعر بالليرة وقت الطلب', rate: 'سعر الصرف وقت الطلب' },
 } as const;
 
-export default function RequestHistoryDetails({ item, lang }: { item: AdminCustomerRequest; lang: Language }) {
+export default function RequestHistoryDetails({ item, lang, heading = false }: { item: AdminCustomerRequest; lang: Language; heading?: boolean }) {
   const history = requestHistoryView(item, lang);
   if (!history.variant && !history.usdPrice && !history.sypPrice && !history.exchangeRate) return null;
   const t = labels[lang];
-  return <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">
-    {history.variant && <div className="mb-3 border-b border-slate-200 pb-3">
-      <p className="text-xs font-semibold text-slate-500">{t.selection}</p>
-      <p className="mt-1 font-semibold">{history.variant.axisName}: {history.variant.value}</p>
-    </div>}
-    <dl className="grid gap-2 sm:grid-cols-3">
-      {history.usdPrice && <div><dt className="text-xs text-slate-500">{t.usd}</dt><dd className="font-semibold">{history.usdPrice}</dd></div>}
-      {history.sypPrice && <div><dt className="text-xs text-slate-500">{t.syp}</dt><dd className="font-semibold">{history.sypPrice} SYP</dd></div>}
-      {history.exchangeRate && <div><dt className="text-xs text-slate-500">{t.rate}</dt><dd className="font-semibold">1 USD = {history.exchangeRate} SYP</dd></div>}
+  return <div className="request-history">
+    {heading && <h3>{lang === 'ar' ? 'لقطة وقت الطلب' : 'Snapshot at inquiry'}</h3>}
+    {history.variant && <p className="mb-2 text-sm">
+      <span className="text-slate-600">{t.selection}</span>{' · '}
+      <bdi>{history.variant.axisName}</bdi>{' · '}<bdi>{history.variant.value}</bdi>
+    </p>}
+    <dl className="request-metrics">
+      {history.usdPrice && <div><dt>{t.usd}</dt><dd><bdi dir="ltr">{history.usdPrice}</bdi></dd></div>}
+      {history.sypPrice && <div><dt>{t.syp}</dt><dd><bdi dir="ltr">{history.sypPrice} SYP</bdi></dd></div>}
+      {history.exchangeRate && <div><dt>{t.rate}</dt><dd><bdi dir="ltr">1 USD = {history.exchangeRate} SYP</bdi></dd></div>}
     </dl>
   </div>;
 }

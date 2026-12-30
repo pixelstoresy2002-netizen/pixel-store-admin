@@ -1,12 +1,11 @@
 'use client';
+import { ClearFilters } from '@/components/ClearFilters';
+import { PageHeader } from '@/components/PageHeader';
 import AdminSelect from '@/components/AdminSelect';
 import PaginationControls from '@/components/PaginationControls';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
-import { listPage, updateListUrl } from '@/hooks/use-management-route';
+import { listPage, updateListUrl, useManagementRoute } from '@/hooks/use-management-route';
 import { useDashboard } from '@/providers/dashboard';
-import { useManagementRoute } from '@/hooks/use-management-route';
-import { displayDate } from '@/lib/syria-time';
 import { apiRequest } from '@/lib/api';
 import {
   normalizeRequestList,
@@ -17,7 +16,7 @@ import {
 import { paginationState } from '@/lib/pagination';
 import type { CustomerRequestStatus, Pagination, AdminCustomerRequest } from '@/types/api';
 import { labels, copy, errorText } from './presentation';
-import RequestHistoryDetails from '@/components/admin/RequestHistoryDetails';
+import CustomerRequestCard from './CustomerRequestCard';
 export default function RequestList() {
   const { lang } = useDashboard();
   const route = useManagementRoute('/requests');
@@ -30,6 +29,7 @@ export default function RequestList() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const requestRef = useRef(0);
+  const searchRef = useRef<HTMLInputElement>(null);
   const load = useCallback(
     async (signal?: AbortSignal) => {
       const request = ++requestRef.current;
@@ -74,9 +74,9 @@ export default function RequestList() {
   }
   const pages = paginationState(page, Math.min(10000, data?.pagination.totalPages ?? 0));
   return (
-    <section dir={lang === 'ar' ? 'rtl' : 'ltr'} className="space-y-5 text-start">
+    <section dir={lang === 'ar' ? 'rtl' : 'ltr'} className="space-y-4 text-start">
       <div>
-        <h1 className="text-2xl font-black">{t.title}</h1>
+        <PageHeader title={t.title} />
         {!loading && !error && data && (
           <p role="status" className="text-sm text-slate-500">
             {lang === 'ar' ? 'عدد النتائج' : 'Results'}:{' '}
@@ -84,22 +84,26 @@ export default function RequestList() {
           </p>
         )}
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-sm font-medium">
+      <div className="admin-filter-toolbar" role="search" aria-label={t.search}>
+        <label className="admin-filter-search">
           {t.search}
           <input
+            type="search"
+            ref={searchRef}
             maxLength={120}
+            placeholder={lang === 'ar' ? 'اسم العميل أو الهاتف أو المنتج أو SKU' : 'Customer name, phone, product name or SKU'}
             value={search}
             onChange={(event) => change({ q: event.target.value })}
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
+            className="w-full"
           />
         </label>
-        <label className="text-sm font-medium">
+        <label htmlFor="request-status-filter">
           {t.filter}
           <AdminSelect lang={lang}
+            id="request-status-filter"
             value={status}
             onChange={(event) => change({ status: event.target.value })}
-            className="admin-filter mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+            className="admin-filter"
           >
             <option value="">{t.all}</option>
             {statuses.map((value) => (
@@ -109,15 +113,9 @@ export default function RequestList() {
             ))}
           </AdminSelect>
         </label>
+        <ClearFilters active={hasRequestFilters(search, status)} lang={lang}
+          onClear={() => { change({ q: '', status: '' }); searchRef.current?.focus(); }} />
       </div>
-      <button
-        type="button"
-        disabled={!hasRequestFilters(search, status)}
-        onClick={() => change({ q: '', status: '' })}
-        className="rounded-lg border px-3 py-2 text-sm font-semibold disabled:opacity-50"
-      >
-        {lang === 'ar' ? 'إعادة ضبط التصفية' : 'Reset filters'}
-      </button>
       {Boolean(error) && (
         <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
           {errorText(error, lang)}{' '}
@@ -133,21 +131,7 @@ export default function RequestList() {
         data && (
           <div className="space-y-3">
             {data.items.map((item) => (
-              <article key={item.id} className="rounded-xl border bg-white p-5">
-                <h2 className="font-bold">{item.productName?.[lang] || item.productName?.ar || '—'}</h2>
-                <p>
-                  {displayDate(item.createdAt, lang)} ·{' '}
-                  {labels[item.status][lang]}
-                </p>
-                <p>
-                  {item.customerName} · <bdi>{item.customerPhone}</bdi>
-                </p>
-                {item.note && <p>{item.note}</p>}
-                <RequestHistoryDetails lang={lang} item={item} />
-                <Link prefetch={false} href={route.link(item.id + '/edit')} className="font-bold underline">
-                  {lang === 'ar' ? 'تعديل الطلب' : 'Edit request'}
-                </Link>
-              </article>
+              <CustomerRequestCard key={item.id} item={item} lang={lang} href={route.link(item.id + '/edit')} />
             ))}
             {!data.items.length && <p>{t.empty}</p>}
           </div>

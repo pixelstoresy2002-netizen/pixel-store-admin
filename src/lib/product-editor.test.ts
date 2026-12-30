@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { buildCreatePayload, buildPatchPayload, buildVariantConfiguration, draftFromProduct, emptyProductDraft, formatUsdCents, parseUsdCents, productErrorMessage, ProductSaveError, saveProductDraft, VARIANT_CREATION_UNAVAILABLE } from './product-editor.ts';
 import type { AdminProduct } from '../types/api.ts';
+import { changeProductGallery, defaultImageOption, productGalleryOrder, selectOptionImage } from './product-editor.ts';
 
 const id = '550e8400-e29b-41d4-a716-446655440010';
 const categoryId = '550e8400-e29b-41d4-a716-446655440011';
@@ -58,7 +59,7 @@ test('simple and variant creation retain a prefilled gallery draft without issui
     let writes = 0;
     await assert.rejects(saveProductDraft(undefined, draft, async () => { writes++; return product; }),
       (error: unknown) => error instanceof ProductSaveError && error.draft === draft &&
-        !error.created && error.message.includes('Create the product before attaching images'));
+        !error.created && error.message.includes('gallery in one save'));
     assert.equal(writes, 0);
   }
 });
@@ -226,6 +227,7 @@ test('suitable uses preserve legacy relationships on unrelated edits and require
   const gaming = '550e8400-e29b-41d4-a716-446655440050';
   const office = '550e8400-e29b-41d4-a716-446655440051';
   const accessory = '550e8400-e29b-41d4-a716-446655440052';
+  const accessoryRoot = '550e8400-e29b-41d4-a716-446655440053';
   const configured = { ...product, useCaseTags: [gaming, office].map(id => ({id, slug:'use', name:{ar:'استخدام',en:'Use'}})) };
   const original = draftFromProduct(configured);
   const writes: unknown[] = [];
@@ -234,7 +236,7 @@ test('suitable uses preserve legacy relationships on unrelated edits and require
     assert.equal(new URL(String(url)).pathname, '/api/admin/taxonomy/use-case-tags');
     reads++;
     return Response.json({ data: { kind:'use-case-tags', pagination:{page:1,limit:5,total:2,totalPages:1},
-      items:[gaming,office].map(id => ({id,slug:'use',nameAr:'استخدام',nameEn:'Use',categoryIds:id === gaming ? [accessory] : [],
+      items:[gaming,office].map(id => ({id,slug:'use',nameAr:'استخدام',nameEn:'Use',categoryIds:id === gaming ? [accessory] : [accessoryRoot],
         isActive:true,sortOrder:0,createdAt:updatedAt,updatedAt,_count:{products:1,categories:1}})) } });
   });
   const save = (draft: typeof original) => saveProductDraft(configured, draft, async (method,payload) => {
@@ -267,6 +269,114 @@ test('missing create support and a failed taxonomy read preserve drafts and send
       undefined,async () => true,async () => true), (error: unknown) => error instanceof ProductSaveError && error.draft === initial);
   }
   assert.equal(mutations,0);
+});
+
+test('cover follows configured requestable order, including ties, and preserves manual order on fallback', () => {
+  const images = [categoryId,brandId,id].map((id,sortOrder) => ({id,sortOrder,url:'https://example.com/'+id,alt:{ar:null,en:null}}));
+  const option = (id:string, imageId:string|null, sortOrder:number, stockStatus:AdminProduct['stockStatus'], isActive=true) =>
+    ({id,imageId,sortOrder,stockStatus,isActive,value:id,priceUsdCents:200,imageUrl:null});
+  const stored = {...product,images,variants:{enabled:true,axisName:'Size',representative:null,
+    items:[option(id,id,0,'OUT_OF_STOCK'),option(brandId,null,2,'IN_STOCK'),option(categoryId,brandId,2,'ON_REQUEST')]}};
+  const draft = draftFromProduct(stored);
+  assert.equal(defaultImageOption(draft)?.id,categoryId);
+  const ordered = productGalleryOrder(draft)!;
+  assert.deepEqual(ordered.map(row=>row.id),[brandId,categoryId,id]);
+  assert.deepEqual(buildPatchPayload(stored,draft),{id,expectedUpdatedAt:updatedAt,galleryConfiguration:{
+    items:[brandId,categoryId,id].map(id=>({id,altAr:null,altEn:null}))}});
+  const manual = changeProductGallery(draft,ordered.map(row=>({...row,altEn:'Detail'}))).gallery!;
+  assert.deepEqual(manual.map(row=>row.id),ordered.map(row=>row.id));
+  for (const variants of [
+    draft.variants.map(row=>({...row,isActive:row.id !== categoryId})),
+    draft.variants.map(row=>({...row,stockStatus:'OUT_OF_STOCK' as const})),
+    draft.variants.map(row=>({...row,imageId:''})),
+    [draft.variants[2], ...draft.variants.slice(0,2)],
+  ]) assert.deepEqual(productGalleryOrder({...draft,gallery:manual,variants}),manual);
+  assert.deepEqual(productGalleryOrder({...draft,variantsEnabled:false}),draft.gallery);
+});
+
+test('promoting an image updates only the requestable default; fallback tracks manual order without acquiring an ID', () => {
+  const images = [categoryId,brandId,id].map((id,sortOrder) => ({id,sortOrder,url:'https://example.com/'+id,alt:{ar:null,en:null}}));
+  const options = [categoryId,brandId].map((key,sortOrder) => ({id:key,value:key,priceUsdCents:225+sortOrder,
+    stockStatus:'ON_REQUEST' as const,isActive:true,sortOrder,imageUrl:null,imageId:id}));
+  const stored = {...product,images,variants:{enabled:true,axisName:'Color',items:options,representative:null}};
+  const initial = draftFromProduct(stored);
+  const chosen = selectOptionImage(initial,categoryId,brandId);
+  assert.deepEqual(chosen.gallery!.map(row=>row.id),[brandId,id,categoryId]);
+  const manual = changeProductGallery(chosen,[chosen.gallery![2],...chosen.gallery!.slice(0,2)]);
+  assert.equal(manual.variants[0].imageId,categoryId);
+  assert.equal(manual.variants[1],initial.variants[1]);
+  const patch = buildPatchPayload(stored,manual)!;
+  assert.deepEqual(patch.variantConfiguration?.variants.map(option=>[option.id,option.imageId]),[[categoryId,categoryId],[brandId,id]]);
+  assert.deepEqual(manual.gallery?.map(row=>row.id),[categoryId,brandId,id]);
+  assert.equal(patch.galleryConfiguration,undefined); // The manual order matches the stored order again.
+  const fallback = selectOptionImage(manual,categoryId,'');
+  const reordered = changeProductGallery(fallback,[...fallback.gallery!].reverse());
+  assert.equal(reordered.variants[0].imageId,'');
+  assert.equal(productGalleryOrder(reordered)?.[0].id,id);
+});
+
+test('new READY gallery rows keep their local identity; unsupported assignments retain the draft before any product write', async () => {
+  const option = {id,value:'A',priceUsdCents:100,stockStatus:'IN_STOCK' as const,isActive:true,sortOrder:0,imageUrl:null,imageId:null};
+  const stored = {...product,variants:{enabled:true,axisName:'Color',items:[option],representative:null}};
+  const row = {key:'draft-local',mediaId:brandId,altAr:'واجهة',altEn:'Front'};
+  const initial = changeProductGallery(draftFromProduct(stored),[row]);
+  const selected = selectOptionImage(initial,id,row.key);
+  assert.equal(selected.variants[0].imageId,'');
+  assert.equal(selected.variants[0].draftImageKey,row.key);
+  assert.equal(changeProductGallery(selected,[]),selected);
+  assert.equal(selectOptionImage(selected,id,row.mediaId),selected);
+  let writes=0;
+  await assert.rejects(saveProductDraft(stored,selected,async()=>{writes++;return stored;}),
+    (error:unknown)=>error instanceof ProductSaveError && error.draft===selected && /same save/.test(error.message));
+  assert.equal(writes,0);
+  assert.deepEqual(buildPatchPayload(stored,selectOptionImage(selected,id,'')),{id,expectedUpdatedAt:updatedAt,
+    galleryConfiguration:{items:[{mediaId:brandId,altAr:'واجهة',altEn:'Front'}]}});
+});
+
+test('one PATCH mixes new READY media and owned option images with field changes and ordered alt text', async () => {
+  const image = {id:brandId,url:'https://example.com/owned',sortOrder:0,alt:{ar:'أمام',en:'Front'}};
+  const option = {id,value:'A',priceUsdCents:100,stockStatus:'ON_REQUEST' as const,isActive:true,sortOrder:0,imageUrl:null,imageId:null};
+  const stored = {...product,images:[image],variants:{enabled:true,axisName:'Color',items:[option],representative:null}};
+  const selected = selectOptionImage(draftFromProduct(stored),option.id,image.id);
+  const newRow = {mediaId:categoryId,key:'local',altAr:'تفصيل',altEn:'Detail'};
+  const draft = {...changeProductGallery(selected,[...selected.gallery!,newRow]),nameAr:'اسم جديد'};
+  const writes: string[] = [];
+  await saveProductDraft(stored,draft,async(method,body)=>{
+    writes.push(method);
+    assert.deepEqual(body,{id,expectedUpdatedAt:updatedAt,nameAr:draft.nameAr,
+      galleryConfiguration:{items:[{id:brandId,altAr:'أمام',altEn:'Front'},{mediaId:categoryId,altAr:'تفصيل',altEn:'Detail'}]},
+      variantConfiguration:{enabled:true,axisName:'Color',variants:[{id,value:'A',priceUsdCents:100,stockStatus:'ON_REQUEST',sortOrder:0,isActive:true,imageId:brandId}]}});
+    return stored;
+  },undefined,undefined,async()=>true);
+  assert.deepEqual(writes,['PATCH']);
+});
+
+test('one versioned write persists an option image and cover, reopens unchanged and keeps the draft after conflict', async () => {
+  const first = {id:categoryId,sortOrder:0,url:'https://example.com/a',alt:{ar:null,en:'Front'}};
+  const second = {...first,id:brandId,sortOrder:1,url:'https://example.com/b',alt:{ar:null,en:'Back'}};
+  const option = {id,value:'A',priceUsdCents:1250,stockStatus:'ON_REQUEST' as const,imageId:null,imageUrl:null,isActive:true,sortOrder:0};
+  const stored = {...product,images:[first,second],variants:{enabled:true,axisName:'Size',representative:null,items:[option]}};
+  const draft = draftFromProduct(stored);
+  draft.variants[0].imageId = brandId;
+  let calls = 0;
+  const saved = await saveProductDraft(stored,draft,async(method,body)=>{
+    calls++;
+    assert.equal(method,'PATCH');
+    assert.deepEqual(body,{id,expectedUpdatedAt:updatedAt,variantConfiguration:{enabled:true,axisName:'Size',variants:[
+      {id,value:'A',priceUsdCents:1250,stockStatus:'ON_REQUEST',imageId:brandId,sortOrder:0,isActive:true}]},
+      galleryConfiguration:{items:[second,first].map(image=>({id:image.id,altAr:null,altEn:image.alt.en}))}});
+    return {...stored,images:[{...second,sortOrder:0},{...first,sortOrder:1}],updatedAt:'2026-12-30T12:00:00Z',
+      variants:{...stored.variants,items:[{...option,imageId:brandId}]}};
+  },undefined,undefined,async()=>true);
+  assert.equal(calls,1);
+  const reopened = draftFromProduct(saved);
+  assert.equal(productGalleryOrder(reopened)?.[0].id,brandId);
+  assert.equal(buildPatchPayload(saved,reopened),null);
+  await assert.rejects(saveProductDraft(stored,draft,async()=>{throw new Error('Product conflict');},undefined,undefined,async()=>true),
+    (error:unknown)=>error instanceof ProductSaveError && error.draft===draft && productGalleryOrder(error.draft)?.[0].id===brandId);
+  reopened.variants[0].imageId='';
+  reopened.gallery=reopened.gallery!.filter(image=>image.id!==brandId);
+  assert.throws(()=>buildPatchPayload(saved,reopened),/variant still uses/);
 });
 
 test('product gallery updates retain IDs and cannot remove images used by variants', () => {

@@ -417,6 +417,29 @@ test('direct gallery uploads validate the whole selection first and reuse the ke
   assert.equal(keys.length,2);
 });
 
+test('separate upload selections share the five image gallery limit before any excess upload',async context=>{
+  const { uploadGalleryBatch }=await import('./gallery-upload.ts');
+  const ids=['existing-1','existing-2','existing-3'];
+  const receipts=new Map();
+  let posts=0;
+  const media=(n:number)=>({id:'550e8400-e29b-41d4-a716-44665544000'+n,publicId:'fixture/'+n,url:'https://example.com/'+n,
+    status:'READY',sizeBytes:9,mimeType:'image/png',createdAt:date,updatedAt:date});
+  context.mock.method(globalThis,'fetch',async(url:string,init?:RequestInit)=>{
+    if(new URL(url).pathname==='/api/version') return Response.json({source:'VERCEL_GIT_COMMIT_SHA',commit:SUPPORTED_MVP_COMMIT});
+    if(init?.method==='POST') return Response.json({data:{item:media(++posts)}},{status:201});
+    return Response.json({data:{items:[media(posts)],pagination}});
+  });
+  const add=(...values:number[])=>uploadGalleryBatch(values.map(n=>new File([new Uint8Array([137,80,78,71,13,10,26,10,n])],n+'.png',{type:'image/png'})),
+    'capacity-test',5-ids.length,ids,receipts,new AbortController().signal,()=>{},row=>ids.push(row.id));
+  await add(1);
+  await assert.rejects(add(2,3),/GALLERY_FULL/);
+  assert.equal(posts,1);
+  await add(2);
+  await assert.rejects(add(3),/GALLERY_FULL/);
+  assert.equal(ids.length,5);
+  assert.equal(posts,2);
+});
+
 test('pending uploads stop a batch, retain earlier READY selections and block another POST',async context=>{
   const {uploadGalleryBatch}=await import('./gallery-upload.ts');
   const files=[0,1,2].map(n=>new File([new Uint8Array([137,80,78,71,13,10,26,10,n])],n+'.png',{type:'image/png'}));

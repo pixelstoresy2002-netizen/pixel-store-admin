@@ -1,4 +1,53 @@
 import { fetchAttributeReferences, type AttributeReferences } from './attribute-references.ts';
+import type { AttributeValuePayload } from './product-editor.ts';
+
+export const specificationIdentity = (value: string) => value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase('en-US');
+
+// The backend reuses matching Arabic identities and leaves their translations untouched.
+// Check supplied translations before a write so the form cannot report an ignored edit as saved.
+export async function resolveTranslatedSpecifications(items: AttributeValuePayload[]): Promise<AttributeValuePayload[]> {
+  const translated = items.filter((item): item is Extract<AttributeValuePayload, { nameAr: string }> =>
+    'nameAr' in item && Boolean(item.nameEn || item.valueEn));
+  if (!translated.length) return items;
+  const invalid = 'The specification matches could not be verified. Retry before saving.';
+  const mismatch = 'The English translation differs from the saved specification. Check it or leave the English field blank to reuse the saved translation.';
+  const seen = new Set<string>();
+  const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+  const definitions = new Map<string, string>();
+  const values = new Map<string, string>();
+  let total: number | undefined;
+  for (let page = 1; ; page++) {
+    const result = await fetchAttributeReferences(page, undefined, 50);
+    const meta = result.pagination;
+    if (meta.page !== page || meta.limit !== 50 || (total !== undefined && meta.total !== total) ||
+        (meta.totalPages !== Math.ceil(meta.total / meta.limit) && !(meta.total === 0 && meta.totalPages === 1)) || meta.totalPages > 10000 ||
+        result.items.length !== Math.min(50, meta.total - (page - 1) * 50)) throw new Error(invalid);
+    total = meta.total;
+    for (const ref of result.items) {
+      if (!uuid.test(ref.definitionId) || !uuid.test(ref.valueId) || !ref.name.ar.trim() || !ref.value.ar.trim() || seen.has(ref.valueId)) throw new Error(invalid);
+      seen.add(ref.valueId);
+      for (const item of translated) {
+        if (specificationIdentity(item.nameAr) !== specificationIdentity(ref.name.ar)) continue;
+        const name = specificationIdentity(item.nameAr);
+        if (definitions.has(name) && definitions.get(name) !== ref.definitionId) throw new Error(invalid);
+        definitions.set(name, ref.definitionId);
+        if (item.nameEn && specificationIdentity(item.nameEn) !== specificationIdentity(ref.name.en ?? '')) throw new Error(mismatch);
+        if (specificationIdentity(item.valueAr) !== specificationIdentity(ref.value.ar)) continue;
+        if (values.has(name) && values.get(name) !== ref.valueId) throw new Error(invalid);
+        values.set(name, ref.valueId);
+        if (item.valueEn && specificationIdentity(item.valueEn) !== specificationIdentity(ref.value.en ?? '')) throw new Error(mismatch);
+      }
+    }
+    if (page >= meta.totalPages) break;
+  }
+  return items.map(item => {
+    if (!('nameAr' in item)) return item;
+    const name = specificationIdentity(item.nameAr);
+    const definitionId = definitions.get(name);
+    const valueId = values.get(name);
+    return definitionId && valueId ? { ...(item.id ? { id: item.id } : {}), definitionId, valueId, sortOrder: item.sortOrder } : item;
+  });
+}
 
 export const laptopFields = {
   processor: { ar: 'المعالج', en: 'Processor', aliases: ['cpu'] },

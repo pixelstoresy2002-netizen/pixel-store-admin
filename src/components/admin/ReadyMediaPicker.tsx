@@ -3,17 +3,18 @@ import { selectorPageSize } from '@/lib/pagination';
 import PaginationControls from '@/components/PaginationControls';
 import { mediaLabel } from '@/lib/media-label';
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ApiError } from '@/lib/api';
 import { fetchMedia, type ManagedMedia } from '@/lib/admin-media';
 import type { Language } from '@/types/api';
 import SafeImage from './SafeImage';
 
-export default function ReadyMediaPicker({ lang, selectedIds, full = false, onSelect }: {
-  lang: Language; selectedIds: string[]; full?: boolean; onSelect: (media: ManagedMedia) => void;
+export default function ReadyMediaPicker({ lang, selectedIds, selectedUrls = [], full = false, singleImageLabel, onSelect }: {
+  lang: Language; selectedIds: string[]; selectedUrls?: string[]; full?: boolean; singleImageLabel?: string; onSelect: (media: ManagedMedia) => void;
 }) {
   const ar = lang === 'ar';
   const panelId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState(1);
   const [attempt, setAttempt] = useState(0);
@@ -30,9 +31,10 @@ export default function ReadyMediaPicker({ lang, selectedIds, full = false, onSe
   const ready = result && 'data' in result ? result.data.items.filter((item) => item.status === 'READY') : [];
   function changePage(next: number) { setResult(null); setPage(next); }
   return <div className="space-y-2">
-    <button type="button" aria-expanded={open} aria-controls={open ? panelId : undefined} className="rounded border px-3 py-2"
+    <button ref={trigger} type="button" aria-expanded={open} aria-controls={open ? panelId : undefined} className="admin-action admin-action-secondary"
       onClick={() => { setResult(null); setOpen(!open); }}>
-      {open ? (ar ? 'إخفاء الوسائط' : 'Hide media') : (ar ? 'اختيار من الوسائط' : 'Choose managed media')}
+      {singleImageLabel ? (open ? (ar ? 'إغلاق قائمة الصور' : 'Close image list') : singleImageLabel)
+        : open ? (ar ? 'إخفاء الوسائط' : 'Hide media') : (ar ? 'اختيار من الوسائط' : 'Choose managed media')}
     </button>
     {open && <div id={panelId} className="space-y-2">{!result ? <p role="status">{ar ? 'جارٍ تحميل الوسائط…' : 'Loading media…'}</p>
       : 'error' in result ? <p role="alert">{result.error instanceof ApiError && result.error.status === 403
@@ -40,9 +42,17 @@ export default function ReadyMediaPicker({ lang, selectedIds, full = false, onSe
         {result.error instanceof ApiError && result.error.requestId && <> <bdi>{result.error.requestId}</bdi></>}
         <button type="button" className="ms-2 underline" onClick={() => { setResult(null); setAttempt(attempt + 1); }}>{ar ? 'إعادة المحاولة' : 'Retry'}</button>
       </p> : <>
-        {ready.length ? <ul>{ready.map((item, index) => {
+        {ready.length ? <ul className={singleImageLabel ? 'grid grid-cols-2 gap-2 sm:grid-cols-3' : undefined}>{ready.map((item, index) => {
           const label = mediaLabel(item.mimeType, (page - 1) * result.data.pagination.limit + index + 1, lang);
-          const selected = selectedIds.includes(item.id);
+          const selected = selectedIds.includes(item.id) || (!!item.url && selectedUrls.includes(item.url));
+          if (singleImageLabel) return <li key={item.id}>
+            <button type="button" disabled={selected || full} className="image-choice"
+              aria-label={(selected ? (ar ? 'الصورة المختارة' : 'Selected') : (ar ? 'اختيار' : 'Select')) + ' ' + label}
+              onClick={() => { onSelect(item); setOpen(false); trigger.current?.focus(); }}>
+              <SafeImage url={item.url} alt="" lang={lang} />
+              <span>{selected ? (ar ? 'الصورة المختارة' : 'Selected image') : label}</span>
+            </button>
+          </li>;
           const action = selected ? (ar ? 'مضافة' : 'Added') : (ar ? 'إضافة' : 'Add');
           return <li key={item.id} className="flex flex-wrap items-center gap-2 py-1">
             <div className="w-24"><SafeImage key={item.url} url={item.url} alt="" lang={lang} /></div>

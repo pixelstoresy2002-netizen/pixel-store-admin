@@ -1,8 +1,11 @@
 'use client';
+import { ClearFilters } from '@/components/ClearFilters';
+import { EditIconButton } from '@/components/EditIconButton';
+import { PageHeader } from '@/components/PageHeader';
 import AdminSelect from '@/components/AdminSelect';
 import PaginationControls from '@/components/PaginationControls';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PackagePlus, Pencil } from 'lucide-react';
+import { PackagePlus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { productLabel } from './ProductReferences';
@@ -90,7 +93,7 @@ export default function ProductList() {
     <section dir={lang === 'ar' ? 'rtl' : 'ltr'} className="space-y-5 text-start">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-black">{lang === 'ar' ? 'المنتجات' : 'Products'}</h1>
+          <PageHeader title={lang === 'ar' ? 'المنتجات' : 'Products'} />
           <p className="text-sm text-slate-500">
             {lang === 'ar' ? 'عدد النتائج' : 'Results'}:{' '}
             {!loading && !error && data
@@ -106,7 +109,7 @@ export default function ProductList() {
         <Link
           prefetch={false}
           href={route.link('new')}
-          className="inline-flex items-center gap-2 rounded-lg bg-[#e86930] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+          className="admin-action admin-action-primary"
         >
           <PackagePlus className="size-4" />
           {lang === 'ar' ? 'إضافة منتج' : 'Add product'}
@@ -120,7 +123,7 @@ export default function ProductList() {
           </button>
         </div>
       )}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid max-w-4xl gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Field label={lang === 'ar' ? 'البحث' : 'Search'}>
           <input
             maxLength={120}
@@ -130,7 +133,7 @@ export default function ProductList() {
             className={inputClass}
           />
         </Field>
-        <Field label={lang === 'ar' ? 'الفئة' : 'Category'}>
+        {!!references?.categories.length && <Field label={lang === 'ar' ? 'الفئة' : 'Category'}>
           <AdminSelect lang={lang}
             className={`${inputClass} admin-filter`}
             value={filters.categoryId}
@@ -143,8 +146,8 @@ export default function ProductList() {
               </option>
             ))}
           </AdminSelect>
-        </Field>
-        <Field label={lang === 'ar' ? 'العلامة' : 'Brand'}>
+        </Field>}
+        {!!references?.brands.length && <Field label={lang === 'ar' ? 'العلامة' : 'Brand'}>
           <AdminSelect lang={lang}
             className={`${inputClass} admin-filter`}
             value={filters.brandId}
@@ -157,7 +160,7 @@ export default function ProductList() {
               </option>
             ))}
           </AdminSelect>
-        </Field>
+        </Field>}
         <Field label={lang === 'ar' ? 'الحالة' : 'Condition'}>
           <AdminSelect lang={lang}
             className={`${inputClass} admin-filter`}
@@ -209,14 +212,7 @@ export default function ProductList() {
           </Field>
         </div>
       </div>
-      <button
-        type="button"
-        disabled={!hasProductFilters(filters)}
-        onClick={resetFilters}
-        className="rounded-lg border px-3 py-2 text-sm font-semibold disabled:opacity-50"
-      >
-        {lang === 'ar' ? 'إعادة ضبط التصفية والترتيب' : 'Reset filters and sorting'}
-      </button>
+      <ClearFilters active={hasProductFilters(filters)} lang={lang} onClear={resetFilters} />
       {loading ? (
         <p role="status" className="rounded-xl bg-white p-8 text-center text-sm text-slate-500">
           {lang === 'ar' ? 'جارٍ التحميل…' : 'Loading…'}
@@ -288,15 +284,7 @@ export default function ProductList() {
                       {product.variants?.enabled ? (lang === 'ar' ? ' · خيارات' : ' · Variants') : ''}
                     </td>
                     <td className="p-3">
-                      <Link
-                        prefetch={false}
-                        href={href}
-                        aria-label={editLabel}
-                        title={editLabel}
-                        className="inline-flex size-11 items-center justify-center rounded text-[#a34619]"
-                      >
-                        <Pencil aria-hidden="true" className="size-4" />
-                      </Link>
+                      <EditIconButton href={href} label={editLabel} />
                     </td>
                   </tr>;
                 })}

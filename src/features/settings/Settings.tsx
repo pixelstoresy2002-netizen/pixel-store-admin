@@ -14,8 +14,9 @@ import {
 } from '@/lib/admin-settings';
 import { useDashboard } from '@/providers/dashboard';
 import { useManagementRoute } from '@/hooks/use-management-route';
-import { EditorBack } from '@/components/EditorBack';
-import Link from 'next/link';
+import { PageHeader } from '@/components/PageHeader';
+import { FormActions } from '@/components/FormActions';
+import { EditIconButton } from '@/components/EditIconButton';
 import type { Language } from '@/types/api';
 
 const labels: Record<SettingField, Record<Language, string>> = {
@@ -172,10 +173,7 @@ export default function Settings({ edit = false }: { edit?: boolean }) {
   }
   return (
     <section dir={lang === 'ar' ? 'rtl' : 'ltr'} className="space-y-4 text-start">
-      {edit && <EditorBack href={route.back} />}
-      <h1 id={titleId} className="text-2xl font-black">
-        {edit ? (ar ? 'تعديل إعدادات المتجر' : 'Edit store settings') : t.title}
-      </h1>
+      <PageHeader id={titleId} href={edit ? route.back : undefined} title={edit ? (ar ? 'تعديل إعدادات المتجر' : 'Edit store settings') : t.title} />
       <p role="note" className="text-sm text-slate-600">
         {t.note}
       </p>
@@ -208,9 +206,7 @@ export default function Settings({ edit = false }: { edit?: boolean }) {
                   </div>
                 ))}
               </dl>
-              <Link href="/settings/edit" prefetch={false} className="font-bold underline">
-                {ar ? 'تعديل' : 'Edit settings'}
-              </Link>
+              <EditIconButton href={route.link('edit')} label={ar ? 'تعديل الإعدادات' : 'Edit settings'} />
             </>
           )}
           {edit && item && draft && (
@@ -219,7 +215,7 @@ export default function Settings({ edit = false }: { edit?: boolean }) {
               aria-describedby={error ? errorId : undefined}
               aria-busy={saving}
               onSubmit={save}
-              className="space-y-4"
+              className="management-card editor-card space-y-4"
             >
               <fieldset
                 disabled={saving || needsRefresh}
@@ -254,34 +250,17 @@ export default function Settings({ edit = false }: { edit?: boolean }) {
                   </label>
                 ))}
               </fieldset>
-              <div className="flex gap-2">
-                <button
-                  disabled={!dirty || saving || needsRefresh}
-                  className="rounded-lg bg-[#111318] px-4 py-2 font-bold text-white disabled:opacity-50"
-                >
-                  {saving ? t.saving : t.save}
-                </button>
-                <button
-                  type="button"
-                  disabled={!dirty || saving}
-                  onClick={async () => {
-                    if (needsRefresh) {
-                      if (await load()) onDirtyChange(false);
-                    } else {
-                      setDraft(settingsDraft(item));
-                      setError(null);
-                      onDirtyChange(false);
-                    }
-                  }}
-                  className="rounded-lg border px-4 py-2 disabled:opacity-50"
-                >
-                  {needsRefresh
-                    ? ar
-                      ? 'تجاهل المسودة وتحديث الإعدادات'
-                      : 'Discard draft and reload settings'
-                    : t.discard}
-                </button>
-              </div>
+              <FormActions lang={lang} saving={saving} saveDisabled={!dirty || needsRefresh} discardDisabled={!dirty}
+                discardLabel={needsRefresh ? (ar ? 'تجاهل المسودة وتحديث الإعدادات' : 'Discard draft and reload settings') : undefined}
+                onDiscard={async () => {
+                  if (needsRefresh) {
+                    if (await load()) onDirtyChange(false);
+                  } else {
+                    setDraft(settingsDraft(item));
+                    setError(null);
+                    onDirtyChange(false);
+                  }
+                }} />
             </form>
           )}
         </>

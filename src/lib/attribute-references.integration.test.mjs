@@ -25,76 +25,85 @@ const { default: Editor } = await import('../components/admin/ProductAttributesE
 const { draftFromProduct } = await import('./product-editor.ts');
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 globalThis.window = Object.assign(new EventTarget(), { setTimeout, clearTimeout });
-const wait = () => new Promise((done) => setTimeout(done, 30));
-const button = (renderer, text) => renderer.root.findAllByType('button').find((node) => node.children.includes(text));
+const button = (renderer, text) => renderer.root.findAllByType('button').find(node => node.children.includes(text));
+const click = (renderer, text) => act(async () => button(renderer, text).props.onClick({ currentTarget: null }));
+const fill = (renderer, label, value) => act(async () => renderer.root.findAllByType('label')
+  .find(node => node.children.includes(label)).findByType('input').props.onChange({ target: { value } }));
+const reference = { definitionId: '550e8400-e29b-41d4-a716-446655440012', valueId: '550e8400-e29b-41d4-a716-446655440013',
+  name: { ar: 'اتصال', en: 'Connection' }, value: { ar: 'لاسلكي', en: 'Wireless' } };
+const product = { id: 'p', slug: 'item', name: { ar: 'منتج', en: 'Product' }, description: { ar: 'وصف', en: 'Description' },
+  condition: 'NEW', isActive: false, stockStatus: 'IN_STOCK', priceUsdCents: 100, category: { id: 'accessory' }, brand: { id: 'b' },
+  attributes: [{ ...reference, id: '550e8400-e29b-41d4-a716-446655440016', sortOrder: 0 }], updatedAt: '2026-12-01T00:00:00Z' };
+async function mount(initial, item) {
+  let latest;
+  function Harness({ lang }) {
+    const [draft, setDraft] = React.useState(initial);
+    latest = draft;
+    return React.createElement(Editor, { product: item, draft, lang, onChange: setDraft });
+  }
+  let view;
+  await act(async () => { view = TestRenderer.create(React.createElement(Harness, { lang: 'en' })); });
+  return { view, draft: () => latest, language: lang => act(async () => view.update(React.createElement(Harness, { lang }))) };
+}
 
-test('read-only references offer retry and pagination without modifying the draft', async (context) => {
-  const calls = []; let changes = 0;
-  context.mock.method(globalThis, 'fetch', async (url, init) => {
-    calls.push({ url: String(url), method: init?.method });
-    if (calls.length === 1) return new Response(JSON.stringify({ error: { code: 'ADMIN_ATTRIBUTES_UNAVAILABLE', message: 'Unavailable' } }), { status: 503 });
-    const page = Number(new URL(String(url)).searchParams.get('page'));
-    return new Response(JSON.stringify({ data: { items: page === 1 ? [{ definitionId: 'd', valueId: 'v', name: { ar: 'اتصال', en: null }, value: { ar: 'لاسلكي', en: null } }] : [], pagination: { page, limit: 50, total: 1, totalPages: 2 } } }), { status: 200 });
-  });
-  let renderer;
-  await act(async () => { renderer = TestRenderer.create(React.createElement(Editor, { lang: 'en', draft: {}, onChange: () => changes++ })); });
-  await act(async () => { button(renderer, 'Add specification').props.onClick(); await wait(); });
-  const toggle = button(renderer, 'Close picker');
-  assert.equal(toggle.props['aria-expanded'], true);
-  assert.ok(renderer.root.findAllByProps({ id: toggle.props['aria-controls'] }).length);
-  await act(async () => { await wait(); });
-  assert.equal(renderer.root.findAllByProps({ role: 'alert' }).length, 1);
-  await act(async () => { button(renderer, 'Retry').props.onClick(); await wait(); });
-  await act(async () => { await wait(); });
-  assert.ok(renderer.root.findAllByType('li').length);
-  await act(async () => { renderer.root.findByProps({ 'aria-label': 'Next page' }).props.onClick(); await wait(); });
-  await act(async () => { await wait(); });
-  assert.ok(renderer.root.findAllByType('p').some((node) => node.children.includes('No matching specifications.')));
-  assert.equal(changes, 0);
-  assert.deepEqual(calls.map((call) => call.method), [undefined, undefined, undefined]);
-  assert.match(calls[2].url, /page=2&limit=5$/);
-  await act(async () => { renderer.unmount(); });
+test('empty create and accessory edit offer one local entry action without fetching or displaying global references', async context => {
+  const fetch = context.mock.method(globalThis, 'fetch', () => { throw Error('unexpected directory read'); });
+  for (const item of [undefined, { ...product, attributes: [] }]) {
+    const { view, draft } = await mount({ attributes: [] }, item);
+    assert.ok(view.root.findAllByType('p').some(node => node.children.includes('No specifications added.')));
+    assert.equal(view.root.findAllByType('input').length, 0);
+    await click(view, 'Add specification');
+    assert.equal(view.root.findAllByType('input').length, 4);
+    await click(view, 'Add');
+    assert.ok(view.root.findByProps({ role: 'alert' }));
+    await fill(view, 'Arabic specification name', 'الطول');
+    await click(view, 'Cancel');
+    assert.deepEqual(draft().attributes, []);
+    assert.equal(draft().pendingSpecification, undefined);
+    await act(async () => view.unmount());
+  }
+  assert.equal(fetch.mock.callCount(), 0);
 });
 
-test('editable draft supports canonical selection, explicit text creation, ordering and removal', async (context) => {
-  const reference = { definitionId: '550e8400-e29b-41d4-a716-446655440012', valueId: '550e8400-e29b-41d4-a716-446655440013', name: { ar: 'اتصال', en: null }, value: { ar: 'لاسلكي', en: 'Wireless' } };
-  const alternate = { ...reference, valueId: '550e8400-e29b-41d4-a716-446655440014', value: { ar: 'سلكي', en: 'Wired' } };
-  const product = { id: 'p', sku: 'SKU', slug: 'item', name: { ar: 'منتج', en: 'Product' }, description: { ar: 'وصف', en: 'Description' }, condition: 'NEW', isActive: false, stockStatus: 'IN_STOCK', priceUsdCents: 100, category: { id: 'c' }, brand: { id: 'b' }, variants: { enabled: false, axisName: null, items: [], representative: null }, attributes: [{ ...reference, id: '550e8400-e29b-41d4-a716-446655440016', sortOrder: 0 }], updatedAt: '2026-12-01T00:00:00Z' };
-  context.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ data: { items: [reference, alternate], pagination: { page: 1, limit: 50, total: 2, totalPages: 1 } } }), { status: 200 }));
-  let latest;
-  function Harness({ lang }) { const [draft, setDraft] = React.useState(() => draftFromProduct(product)); latest = draft; return React.createElement(Editor, { product, draft, lang, onChange: setDraft }); }
-  let renderer;
-  await act(async () => { renderer = TestRenderer.create(React.createElement(Harness, { lang: 'en' })); });
-  await act(async () => { button(renderer, 'Add specification').props.onClick(); await wait(); });
-  await act(async () => { await wait(); });
-  await act(async () => { button(renderer, 'Change value').props.onClick(); });
-  assert.equal(latest.attributes[0].valueId, undefined);
-  assert.equal(latest.attributes[0].id, product.attributes[0].id);
-  assert.ok(renderer.root.findByProps({ 'aria-label': 'Arabic specification name 1' }).props.readOnly);
-  await act(async () => { renderer.root.findByProps({ 'aria-label': 'Remove 1' }).props.onClick(); });
-  await act(async () => { button(renderer, 'Add').props.onClick(); });
-  assert.equal(latest.attributes[0].id, product.attributes[0].id);
-  assert.equal(latest.attributes[0].definitionId, reference.definitionId);
-  assert.equal(button(renderer, 'Added'), undefined);
-  assert.ok(renderer.root.findAllByType('span').some(node => node.children.includes('Added')));
-  await act(async () => { button(renderer, 'Change').props.onClick(); });
-  assert.equal(latest.attributes[0].valueId, alternate.valueId);
-  assert.equal(latest.attributes.length, 1);
-  await act(async () => { button(renderer, 'Enter a new specification').props.onClick(); });
-  const labels = renderer.root.findAllByType('label');
-  const arabicName = labels.find((node) => node.children.includes('Arabic specification name')).findByType('input');
-  const arabicValue = labels.find((node) => node.children.includes('Arabic value')).findByType('input');
-  await act(async () => { arabicName.props.onChange({ target: { value: 'الذاكرة' } }); });
-  await act(async () => { arabicValue.props.onChange({ target: { value: '16 GB' } }); });
-  assert.equal(latest.attributeCreateMissing, true);
-  assert.ok(!renderer.root.findAllByType('input').some(node => node.props.type === 'checkbox'));
-  await act(async () => { renderer.root.findAllByType('button').find((node) => node.props['aria-label'] === 'Move up 2').props.onClick(); });
-  assert.equal(latest.attributes[0].nameAr, 'الذاكرة');
-  await act(async () => { renderer.update(React.createElement(Harness, { lang: 'ar' })); });
-  assert.equal(latest.attributes[0].valueAr, '16 GB');
-  await act(async () => { renderer.root.findAllByType('button').find((node) => node.props['aria-label'] === 'إزالة 2').props.onClick(); });
-  assert.equal(latest.attributes.length, 1);
-  await act(async () => { renderer.unmount(); });
+test('direct entry, edit, cancel, duplicate validation, ordering and removal preserve bilingual draft and association identity', async () => {
+  const { view, draft, language } = await mount(draftFromProduct(product), product);
+  await click(view, 'Edit');
+  await fill(view, 'Arabic value', 'سلكي');
+  await fill(view, 'English value (optional)', 'Wired');
+  await click(view, 'Apply changes');
+  assert.equal(draft().attributes[0].id, product.attributes[0].id);
+  assert.equal(draft().attributes[0].definitionId, reference.definitionId);
+  assert.equal(draft().attributes[0].valueId, undefined);
+  await click(view, 'Add specification');
+  await fill(view, 'Arabic specification name', ' اتصال ');
+  await fill(view, 'Arabic value', '1');
+  await click(view, 'Add');
+  assert.equal(draft().attributes.length, 1);
+  assert.ok(view.root.findByProps({ role: 'alert' }));
+  await fill(view, 'Arabic specification name', 'طول السلك');
+  await language('ar');
+  assert.equal(draft().pendingSpecification.nameAr, 'طول السلك');
+  await click(view, 'إضافة');
+  await act(async () => view.root.findByProps({ 'aria-label': 'نقل للأعلى 2' }).props.onClick());
+  assert.equal(draft().attributes[0].nameAr, 'طول السلك');
+  await act(async () => view.root.findByProps({ 'aria-label': 'إزالة طول السلك' }).props.onClick());
+  await language('en');
+  await click(view, 'Edit');
+  await fill(view, 'Arabic specification name', 'طريقة التوصيل');
+  await click(view, 'Apply changes');
+  const { buildAttributeConfiguration } = await import('./product-editor.ts');
+  assert.deepEqual(buildAttributeConfiguration(product, draft()).items, [{ id: product.attributes[0].id, nameAr:'طريقة التوصيل', nameEn:'Connection', valueAr:'سلكي', valueEn:'Wired', sortOrder:0 }]);
+  await act(async () => view.unmount());
+});
+
+test('changing category keeps laptop values visible for review without clearing or offering unrelated inputs', async () => {
+  const item = { ...product, laptopSpecs: { processor:'i7', memory:null, storage:null, display:null } };
+  const { view, draft } = await mount({ ...draftFromProduct(item), categoryId:'cables' }, item);
+  assert.equal(view.root.findAllByType('input').length, 0);
+  assert.match(JSON.stringify(view.toJSON()), /i7/);
+  const { buildPatchPayload } = await import('./product-editor.ts');
+  assert.deepEqual(buildPatchPayload(item, draft()), { id:item.id, expectedUpdatedAt:item.updatedAt, categoryId:'cables' });
+  await act(async () => view.unmount());
 });
 
 test('one specification row groups overlapping device values and preserves both until explicitly edited', async () => {

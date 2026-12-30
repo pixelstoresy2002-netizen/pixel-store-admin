@@ -8,12 +8,15 @@ export function Field({
   label,
   children,
   className = '',
+  controlId,
 }: {
   label: string;
   children: ReactNode;
   className?: string;
+  controlId?: string;
 }) {
-  const id = useId();
+  const generatedId = useId();
+  const id = controlId ?? generatedId;
   const elements = Children.toArray(children);
   const control = elements[0];
   const descriptions = elements

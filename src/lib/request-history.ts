@@ -87,7 +87,7 @@ export function requestListQuery(page: number, search: string, status: AdminCust
 }
 
 export function hasRequestFilters(search: string, status: AdminCustomerRequest['status'] | ''): boolean {
-  return search !== '' || status !== '';
+  return search.trim() !== '' || status !== '';
 }
 
 export function requestDraftPayload(request: AdminCustomerRequest, status: AdminCustomerRequest['status'], notes: string) {

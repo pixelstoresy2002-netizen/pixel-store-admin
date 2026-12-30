@@ -79,7 +79,7 @@ const version = () => response({ source: 'VERCEL_GIT_COMMIT_SHA', commit: SUPPOR
 const list = (items = [product], page = 1) => response({ data: { items, references, pagination: { page, limit: 20, total: 60, totalPages: 3 } } });
 const wait = (ms = 230) => new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 function deferred() { let resolvePromise; const promise = new Promise((resolveDeferred) => { resolvePromise = resolveDeferred; }); return { promise, resolve: resolvePromise }; }
-function button(root, text) { return root.findAll(node => node.type === 'button' || node.type === 'a').find((node) => node.children.join('') === text || (text === 'Edit' && node.type === 'a' && node.props.title?.startsWith('Edit '))); }
+function button(root, text) { return root.findAll(node => node.type === 'button' || node.type === 'a').find((node) => node.children.join('') === text || node.props['aria-label'] === text || (text === 'Edit' && node.type === 'a' && node.props.title?.startsWith('Edit '))); }
 async function mount(onSavingChange = () => {}) {
   let renderer;
   await act(async () => { renderer = TestRenderer.create(React.createElement(ProductManagement, { lang: 'en', onSavingChange })); });
@@ -149,6 +149,27 @@ test('product row and both native links use the same filtered editor URL and ign
     assert.equal(reads[0].limit,'7');
     assert.equal(reads[0].page,'2');
   } finally { if(view) await act(async()=>view.unmount()); window.getSelection=oldSelection; }
+});
+
+test('clearing product sorting returns to the first server page and preserves unrelated URL parameters', async context => {
+  const reads = [];
+  context.mock.method(globalThis, 'fetch', async url => {
+    const query = new URL(url).searchParams;
+    reads.push(Object.fromEntries(query));
+    return list([product], Number(query.get('page')));
+  });
+  const Screen = routed('/products?page=2&sort=name&order=asc&view=catalog', () => element(ProductList));
+  let view;
+  try {
+    await act(async () => { view = TestRenderer.create(element(Screen, { lang: 'en' })); });
+    await act(async () => { await wait(); });
+    await act(async () => { button(view.root, 'Clear filters').props.onClick(); });
+    await act(async () => { await wait(); });
+    assert.equal(window.location.search, '?view=catalog');
+    assert.equal(button(view.root, 'Clear filters'), undefined);
+    const { page, sort, order } = reads.at(-1);
+    assert.deepEqual({ page, sort, order }, { page: '1', sort: 'updatedAt', order: 'desc' });
+  } finally { if (view) await act(async () => view.unmount()); }
 });
 
 test('27 products occupy four server pages and the final six rows retain their return URL', async context => {
@@ -373,7 +394,7 @@ test('request controls identify their card and associate a save error with the d
   let renderer;
   await act(async () => { renderer = TestRenderer.create(React.createElement(RequestManagement, { lang: 'en', onDirtyChange() {} })); });
   await act(async () => { await wait(); });
-  await act(async () => button(renderer.root, 'Edit request').props.onClick());
+  await act(async () => button(renderer.root, 'Manage request').props.onClick());
     const card = renderer.root.findByType('article');
   const notes = card.findByType('textarea');
   assert.equal(notes.props['aria-label'], 'Internal notes — Product (Ada)');
@@ -403,15 +424,16 @@ test('attribute draft remains editable and no write occurs when deployment is un
   });
   const renderer = await mount();
   await act(async () => { button(renderer.root, 'Edit').props.onClick(); });
-  await act(async () => { button(renderer.root, 'Add specification').props.onClick(); });
-  await act(async () => { button(renderer.root, 'Enter a new specification').props.onClick(); });
+  await act(async () => { button(renderer.root, 'Add specification').props.onClick({ currentTarget: null }); });
   let labels = renderer.root.findAllByType('label');
   await act(async () => { labels.find((node) => node.children.includes('Arabic specification name')).findByType('input').props.onChange({ target: { value: 'الذاكرة' } }); });
   labels = renderer.root.findAllByType('label');
   await act(async () => { labels.find((node) => node.children.includes('Arabic value')).findByType('input').props.onChange({ target: { value: '16 GB' } }); });
+  await act(async () => { button(renderer.root, 'Add').props.onClick(); });
   await act(async () => { renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); await wait(10); });
   assert.equal(writes, 0);
   assert.match(renderer.root.findByProps({ role: 'alert' }).children[0].children.join(''), /could not be saved safely/);
+  await act(async () => { renderer.root.findByProps({ 'aria-label': 'Edit الذاكرة' }).props.onClick({ currentTarget: null }); });
   assert.ok(renderer.root.findAllByType('input').some((node) => node.props.value === 'الذاكرة'));
   assert.ok(renderer.root.findAllByType('input').some((node) => node.props.value === '16 GB'));
   await act(async () => { renderer.unmount(); });
@@ -427,12 +449,12 @@ test('matching configured release allows one versioned attribute PATCH without v
   });
   const renderer = await mount();
   await act(async () => { button(renderer.root, 'Edit').props.onClick(); });
-  await act(async () => { button(renderer.root, 'Add specification').props.onClick(); });
-  await act(async () => { button(renderer.root, 'Enter a new specification').props.onClick(); });
+  await act(async () => { button(renderer.root, 'Add specification').props.onClick({ currentTarget: null }); });
   let labels = renderer.root.findAllByType('label');
   await act(async () => { labels.find((node) => node.children.includes('Arabic specification name')).findByType('input').props.onChange({ target: { value: 'الذاكرة' } }); });
   labels = renderer.root.findAllByType('label');
   await act(async () => { labels.find((node) => node.children.includes('Arabic value')).findByType('input').props.onChange({ target: { value: '16 GB' } }); });
+  await act(async () => { button(renderer.root, 'Add').props.onClick(); });
   await act(async () => { renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); await wait(30); });
   const writes = calls.filter((call) => call.init?.method === 'PATCH');
   assert.equal(writes.length, 1);
@@ -461,6 +483,73 @@ test('taxonomy editor retains a draft on conflict and sends a versioned PATCH', 
   assert.ok(renderer.root.findAllByType('input').some((node) => node.props.value === 'New draft'));
   assert.deepEqual(editing, [true]);
   await act(async () => { renderer.unmount(); });
+});
+
+test('taxonomy editors have one localized heading, saved record context and a filtered list return link', async context => {
+  const item = { id: product.id, slug: 'devices', nameEn: 'Devices', nameAr: 'أجهزة', name: 'Pixel',
+    isActive: true, createdAt: product.updatedAt, updatedAt: product.updatedAt, sortOrder: 1,
+    parentId: null, categoryIds: [], _count: { categories: 0, children: 0, products: 0 } };
+  context.mock.method(globalThis, 'fetch', async url => response({ data: {
+    kind: new URL(url).pathname.split('/').at(-1), items: [item], pagination: { page: 1, limit: 7, total: 1, totalPages: 1 }
+  } }));
+  for (const [kind, create, edit] of [['categories','إضافة فئة','تعديل الفئة'],['brands','إضافة علامة تجارية','تعديل العلامة التجارية'],['use-case-tags','إضافة استخدام منتج','تعديل استخدام المنتج']]) {
+    const base = '/taxonomy/' + kind;
+    const back = base + '?page=2&status=true';
+    for (const id of [undefined, item.id]) {
+      const Screen = routed(base + '/' + (id ? id + '/edit' : 'new') + '?from=' + encodeURIComponent(back), () => element(ResourceEditor, { kind, id }));
+      let view;
+      try {
+        await act(async () => { view = TestRenderer.create(element(Screen, { lang: 'ar' })); });
+        assert.deepEqual(view.root.findAllByType('h1').map(node => node.children.join('')), [id ? edit : create]);
+        assert.equal(view.root.findAllByType('nav').length, 0);
+        assert.equal(view.root.findByType('form').props['aria-labelledby'], view.root.findByType('h1').props.id);
+        assert.equal(view.root.findAllByType('a').find(link => link.props.title === 'العودة إلى القائمة').props.href, back);
+        if (id) assert.ok(view.root.findAllByType('bdi').some(node => node.children.includes(kind === 'brands' ? 'Pixel' : 'أجهزة')));
+      } finally { if (view) await act(async () => view.unmount()); }
+    }
+  }
+});
+
+test('category image removal is a reversible draft and submits only a versioned detach', async context => {
+  const item = { id: product.id, parentId: null, nameEn: 'Devices', nameAr: 'أجهزة', slug: 'devices', imageUrl: 'https://example.com/category.jpg',
+    imagePublicId: 'saved', isActive: true, sortOrder: 2, createdAt: product.updatedAt, updatedAt: product.updatedAt, _count: { products: 0, children: 0 } };
+  const writes = [];
+  context.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (String(url).endsWith('/api/version')) return version();
+    if (init?.method === 'PATCH') { writes.push(JSON.parse(init.body)); return response({ data: { item: { ...item, imageUrl: null, imagePublicId: null } } }); }
+    return response({ data: { kind: 'categories', items: [item], pagination: { page: 1, limit: 7, total: 1, totalPages: 1 } } });
+  });
+  const Screen = routed('/taxonomy/categories/'+item.id+'/edit', () => element(ResourceEditor, { kind: 'categories', id: item.id }));
+  let view;
+  try {
+    await act(async () => { view = TestRenderer.create(element(Screen, { lang: 'en' })); });
+    const preview = () => view.root.findAllByType('img').map(img => img.props.src);
+    assert.deepEqual(preview(), [item.imageUrl]);
+    await act(async () => button(view.root, 'Remove image').props.onClick());
+    assert.deepEqual(preview(), []);
+    await act(async () => button(view.root, 'Restore original image').props.onClick());
+    assert.deepEqual(preview(), [item.imageUrl]);
+    assert.deepEqual(writes, []);
+    await act(async () => button(view.root, 'Remove image').props.onClick());
+    await act(async () => view.root.findByType('form').props.onSubmit({ preventDefault() {} }));
+    assert.deepEqual(writes, [{ id: item.id, expectedUpdatedAt: item.updatedAt, mediaId: null }]);
+  } finally { if (view) await act(async () => view.unmount()); }
+});
+
+test('empty product reference filters disappear while meaningful status options survive React fragments', async context => {
+  const { selectOptions } = await import('../components/AdminSelect.tsx');
+  const choices = selectOptions([element('option',{key:'all',value:''},'All'), element(React.Fragment,{key:'states'},
+    element('option',{value:'true'},'Active'), element('option',{value:'false'},'Inactive'))]);
+  assert.deepEqual(choices.map(row => row.value), ['', 'true', 'false']);
+  context.mock.method(globalThis, 'fetch', async () => response({ data: { items: [], references: { categories: [], brands: [] },
+    pagination: { page: 1, limit: 7, total: 0, totalPages: 0 } } }));
+  const view = await mount();
+  try {
+    const options = view.root.findAllByType('option').map(node => node.children.join(''));
+    assert.ok(!options.includes('All categories') && !options.includes('All brands'));
+    assert.ok(options.includes('Visible') && options.includes('Hidden'));
+    assert.equal(button(view.root, 'Clear filters'), undefined);
+  } finally { await act(async () => view.unmount()); }
 });
 
 test('settings save preserves unsaved values after a concurrency conflict', async (context) => {
@@ -538,7 +627,7 @@ test('request list retries malformed data and an incomplete PATCH receipt keeps 
     await act(async () => { await wait(); });
     assert.equal(renderer.root.findAllByType('article').length, 0);
     await act(async () => button(renderer.root, 'Retry').props.onClick());
-    await act(async () => button(renderer.root, 'Edit request').props.onClick());
+    await act(async () => button(renderer.root, 'Manage request').props.onClick());
     const card = renderer.root.findByType('article');
     await act(async () => card.findByType('textarea').props.onChange({ target: { value: 'Draft note' } }));
     await act(async () => button(card, 'Save changes').props.onClick());
@@ -549,7 +638,7 @@ test('request list retries malformed data and an incomplete PATCH receipt keeps 
     await act(async () => button(card, 'Discard draft and refresh list').props.onClick());
     await act(async () => {await wait();});
     assert.equal(reads, 4);
-    await act(async () => button(renderer.root, 'Edit request').props.onClick());
+    await act(async () => button(renderer.root, 'Manage request').props.onClick());
     assert.equal(renderer.root.findByType('textarea').props.value, '');
   } finally { await act(async () => renderer.unmount()); }
 });
@@ -685,6 +774,95 @@ test('request list returns to the last available page when the result set shrink
   } finally { await act(async () => renderer.unmount()); }
 });
 
+test('request filters use protected server reads, keep list context and clear only active filters', async context => {
+  const initial = '/requests?status=CANCELLED&q=fixture&page=2&view=inbox';
+  const item = { id:product.id, productId:null, productName:product.name, productSku:'OLD', variant:null,
+    customerName:'Fixture', customerPhone:'000', note:null, adminNotes:null, status:'CANCELLED',
+    usdPriceCentsSnapshot:123, usdRateSnapshot:102, sypPriceSnapshot:'120', createdAt:product.updatedAt, updatedAt:product.updatedAt };
+  const reads = [];
+  context.mock.method(globalThis,'fetch',async(url,init)=>{
+    const endpoint=new URL(url);
+    assert.equal(endpoint.pathname,'/api/admin/customer-requests');
+    assert.equal(init.method ?? 'GET','GET');
+    assert.equal(init.credentials,'include');
+    const query=Object.fromEntries(endpoint.searchParams);
+    reads.push(query);
+    return response({data:{items:[item],pagination:{page:Number(query.page),limit:7,total:8,totalPages:2}}});
+  });
+  const Screen = routed(initial, parts => parts.length===2 ? element(RequestList) : element(RequestEditor,{id:parts[2]}));
+  let view;
+  const settle=()=>act(async()=>{await wait();});
+  try {
+    await act(async()=>{view=TestRenderer.create(element(Screen,{lang:'en'}));});
+    await settle();
+    assert.deepEqual(reads.at(-1),{page:'2',limit:'7',status:'CANCELLED',q:'fixture'});
+    assert.equal(view.root.findByProps({type:'search'}).props.placeholder,'Customer name, phone, product name or SKU');
+    const manage=button(view.root,'Manage request');
+    assert.equal(manage.props.href,'/requests/'+item.id+'/edit?from='+encodeURIComponent(initial));
+    await act(async()=>manage.props.onClick());
+    const back=button(view.root,'Back to list');
+    assert.equal(back.props.href,initial);
+    await act(async()=>back.props.onClick());
+    await settle();
+    assert.equal(view.root.findByType('select').props.value,'CANCELLED');
+    await act(async()=>view.root.findByProps({type:'search'}).props.onChange({target:{value:'another'}}));
+    await settle();
+    assert.deepEqual(reads.at(-1),{page:'1',limit:'7',status:'CANCELLED',q:'another'});
+    await act(async()=>button(view.root,'Clear filters').props.onClick());
+    await settle();
+    assert.deepEqual(reads.at(-1),{page:'1',limit:'7'});
+    assert.equal(window.location.search,'?view=inbox');
+    assert.equal(button(view.root,'Clear filters'),undefined);
+    await act(async()=>view.update(element(Screen,{lang:'ar'})));
+    await act(async()=>view.root.findByType('select').props.onChange({target:{value:'NEW'}}));
+    assert.equal(view.root.findByProps({type:'search'}).props.placeholder,'اسم العميل أو الهاتف أو المنتج أو SKU');
+    await settle();
+    assert.deepEqual(reads.at(-1),{page:'1',limit:'7',status:'NEW'});
+    assert.ok(button(view.root,'مسح الفلاتر'));
+  } finally { if(view) await act(async()=>view.unmount()); }
+});
+
+test('request cards separate stored contact and notes and isolate immutable snapshot currencies in both languages', async () => {
+  const {default:Card}=await import('../features/requests/CustomerRequestCard.tsx');
+  const {requestHistoryView}=await import('./request-history.ts');
+  const item={id:product.id,productName:product.name,status:'CONTACTED',customerName:'اختبار تكامل - لا تتواصل',
+    customerPhone:'+999000000001',note:'ملاحظة محفوظة',adminNotes:'private internal draft',createdAt:product.updatedAt,
+    variant:{axisName:'Capacity',value:'128 GB'},usdPriceCentsSnapshot:12345,usdRateSnapshot:999,sypPriceSnapshot:'900719925474099312345'};
+  for(const lang of ['ar','en']){
+    const Screen=routed('/requests',()=>element(Card,{item,lang,href:'/requests/'+item.id+'/edit'}));
+    let view;
+    try {
+      await act(async()=>{view=TestRenderer.create(element(Screen,{lang}));});
+      const card=view.root.findByType('article');
+      assert.equal(card.props['aria-labelledby'],card.findByType('h2').props.id);
+      assert.equal(card.findByProps({className:'request-status'}).children.join(''),lang==='ar'?'تم التواصل':'Contacted');
+      assert.equal(card.findByType('time').props.dateTime,item.createdAt);
+      const contact=card.findByProps({className:'request-contact'}).findAllByType('dd');
+      assert.deepEqual(contact.map(node=>node.findByType('bdi').children.join('')),[item.customerName,item.customerPhone,item.note]);
+      assert.equal(contact[1].findByType('bdi').props.dir,'ltr');
+      const history=requestHistoryView(item,lang);
+      const values=card.findByProps({className:'request-metrics'}).findAllByType('bdi');
+      assert.deepEqual(values.map(node=>node.children.join('')),[history.usdPrice,history.sypPrice+' SYP','1 USD = '+history.exchangeRate+' SYP']);
+      assert.ok(values.every(node=>node.props.dir==='ltr'));
+      assert.doesNotMatch(JSON.stringify(view.toJSON()),/طلب اختباري|Test request|private internal draft/i);
+      assert.equal(card.findAllByType('a').length,1);
+      assert.ok(button(card,lang==='ar'?'إدارة الطلب':'Manage request'));
+    } finally { if(view) await act(async()=>view.unmount()); }
+  }
+});
+
+test('shared form controls keep compact and touch sizes, keyboard focus, and narrow-screen request layouts', () => {
+  const css=readFileSync(resolve(srcRoot,'app/globals.css'),'utf8');
+  assert.match(css,/--control-height:\s*2\.5rem/);
+  assert.match(css,/@media \(pointer: coarse\)\s*\{\s*:root\s*\{\s*--control-height:\s*2\.75rem/);
+  assert.match(css,/\.admin-select-trigger\s*\{[^}]*min-block-size: var\(--control-height\)/);
+  assert.match(css,/\.admin-action\s*\{[^}]*min-block-size: var\(--control-height\)/);
+  assert.match(css,/:where\(a\[href\], button,[^)]*\):focus-visible\s*\{[^}]*outline:/);
+  assert.match(css,/\.editor-actions button\s*\{[^}]*min-block-size: 2\.75rem/);
+  assert.match(css,/@media \(width < 40rem\)\s*\{\s*\.request-edit-fields\s*\{[^}]*minmax\(0,1fr\)[^}]*\}\s*\.editor-actions\s*\{[^}]*flex-direction: column/);
+  assert.match(css,/@media \(width < 40rem\)\s*\{[^}]*inline-size: 100%[^}]*\}\s*\.request-contact, \.request-metrics\s*\{ grid-template-columns: minmax\(0,1fr\)/);
+});
+
 test('pending media upload disables retry for the same selected file', async (context) => {
   const file = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], 'sample.png', { type: 'image/png' }); let uploads = 0;
   context.mock.method(globalThis, 'fetch', async (url, init) => {
@@ -714,14 +892,14 @@ test('unknown create outcome disables duplicate submissions until list reload', 
   let renderer;
   await act(async () => { renderer = TestRenderer.create(React.createElement(AdminResourceManager, { lang: 'en', initialKind: 'categories', onEditingChange() {} })); });
   await act(async () => { await wait(); });
-  await act(async () => { button(renderer.root, 'Add').props.onClick(); });
+  await act(async () => { button(renderer.root, 'Add category').props.onClick(); });
   for (const [name, value] of [['Arabic name', 'أجهزة'], ['English name', 'Devices']]) {
     const input = renderer.root.findAllByType('label').find((node) => node.children.includes(name)).findByType('input');
     await act(async () => { input.props.onChange({ target: { value } }); });
   }
   await act(async () => { renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); await wait(10); });
   assert.match(renderer.root.findByProps({ role: 'alert' }).children[0], /could not be confirmed/);
-  assert.equal(button(renderer.root, 'Save').props.disabled, true);
+  assert.equal(button(renderer.root, 'Save changes').props.disabled, true);
   await act(async () => { renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
   assert.equal(writes, 1);
   await act(async () => { renderer.unmount(); });
@@ -741,20 +919,36 @@ test('gallery picker exposes only READY assets and preserves ordered selections'
   assert.deepEqual(latest.map((entry) => entry.mediaId), ['ready']);
   await act(async () => { renderer.unmount(); });
 });
+test('gallery picker prevents reattaching the same delivery URL without inferring an association ID', async context => {
+  const url='https://example.com/owned.png';
+  const media={id:'library-record',publicId:'public-image',url,status:'READY',sizeBytes:12,mimeType:'image/png',
+    createdAt:product.updatedAt,updatedAt:product.updatedAt};
+  context.mock.method(globalThis,'fetch',async()=>response({data:{items:[media],pagination:{page:1,totalPages:1,total:1,limit:5}}}));
+  let view,changes=0;
+  try {
+    await act(async()=>{view=TestRenderer.create(element(GalleryEditor,{lang:'en',value:[{key:'owned',id:'owned',altAr:null,altEn:null}],
+      originalImages:[{id:'owned',url}],onChange:()=>changes++}));});
+    await act(async()=>button(view.root,'Choose managed media').props.onClick());
+    const added=view.root.findByProps({'aria-label':'Added PNG image 1'});
+    assert.equal(added.props.disabled,true);
+    await act(async()=>added.props.onClick());
+    assert.equal(changes,0);
+  } finally {if(view) await act(async()=>view.unmount());}
+});
 test('suitable uses filter direct category relationships, retain selections and reset search and paging on category change', async context => {
   const row = (id, nameEn, categoryIds, isActive = true) => ({ id, slug: id, nameEn, nameAr: 'استخدام ' + id,
     categoryIds, isActive, sortOrder: 0, createdAt: product.updatedAt, updatedAt: product.updatedAt, _count: { products: 0, categories: categoryIds.length } });
   const uses = [
     row('gaming', 'Gaming', ['accessories', 'parent']), row('legacy', 'Office', ['parent']),
     row('inactive', 'Archived', ['accessories'], false), row('none', 'Unassigned', []),
-    ...Array.from({length: 6}, (_, i) => row('use-' + i, 'Direct ' + i, ['accessories'])),
+    ...Array.from({length: 7}, (_, i) => row('use-' + i, 'Direct ' + i, ['accessories', 'short'])),
   ];
   const pages = [];
   context.mock.method(globalThis, 'fetch', async url => {
     const params = new URL(url).searchParams, page = Number(params.get('page'));
     assert.equal(params.get('limit'), '5');
     pages.push(page);
-    return response({ data: { kind: 'use-case-tags', items: uses.slice((page-1)*5, page*5), pagination: { page, limit: 5, total: 10, totalPages: 2 } } });
+    return response({ data: { kind: 'use-case-tags', items: uses.slice((page-1)*5, page*5), pagination: { page, limit: 5, total: uses.length, totalPages: 3 } } });
   });
   let selected, view;
   function Harness({categoryId, lang, creating}) {
@@ -766,8 +960,6 @@ test('suitable uses filter direct category relationships, retain selections and 
   const settle = async () => act(async () => { await wait(35); });
   try {
     await act(async () => { view = TestRenderer.create(element(Harness, {categoryId:'accessories', lang:'en'})); });
-    await settle();
-    await act(async () => button(view.root, 'Show suitable uses').props.onClick());
     await settle();
     assert.equal(checks().length, 5);
     assert.ok(checks()[0].props.checked);
@@ -785,10 +977,10 @@ test('suitable uses filter direct category relationships, retain selections and 
     await act(async () => search.props.onChange({target:{value:'استخدام use-5'}}));
     await act(async () => { await wait(); });
     assert.equal(checks().length,1);
-    assert.deepEqual(pages,[1,2]);
+    assert.deepEqual(pages,[1,2,3]);
     await act(async () => view.update(element(Harness, {categoryId:'child-of-parent', lang:'ar'})));
     await settle();
-    assert.equal(view.root.findByProps({type:'search'}).props.value,'');
+    assert.equal(view.root.findAllByProps({type:'search'}).length,0);
     assert.equal(checks().length,0);
     assert.match(JSON.stringify(view.toJSON()), /لا توجد استخدامات مناسبة لهذه الفئة/);
     assert.deepEqual(selected,['legacy','gaming','use-4']);
@@ -801,10 +993,13 @@ test('suitable uses filter direct category relationships, retain selections and 
     await act(async () => view.unmount());
     await act(async () => { view = TestRenderer.create(element(Harness, {categoryId:'',lang:'ar',creating:true})); });
     assert.match(JSON.stringify(view.toJSON()),/اختاري فئة المنتج أولاً/);
-    await act(async () => view.update(element(Harness, {categoryId:'accessories', lang:'en', creating:true})));
-    await act(async () => button(view.root,'Show suitable uses').props.onClick());
+    await act(async () => view.update(element(Harness, {categoryId:'short', lang:'en', creating:true})));
     await settle();
     assert.equal(checks().length,5);
+    await act(async () => view.root.findByProps({'aria-label':'Next page'}).props.onClick());
+    await settle();
+    assert.equal(checks().length,2);
+    assert.equal(view.root.findAllByProps({type:'search'}).length,0);
     assert.ok(checks().every(node => node.props.disabled));
   } finally { if (view) await act(async () => view.unmount()); }
 });
@@ -848,11 +1043,13 @@ test('tag editor retains off-page categories, removes explicitly and refreshes a
     const pagination = { page, total: 1, totalPages: 1, limit: 20 };
     if (pathname.endsWith('/use-case-tags')) return response({ data: { kind: 'use-case-tags', items: [tag], pagination } });
     assert.equal(pathname, '/api/admin/taxonomy/categories');
-    const rows = [[originalId, 'Devices'], [addedId, 'Books'], [retainedId, 'Laptops']].map(([id, nameEn]) =>
+    const rows = [[originalId, 'Devices'], ...Array.from({length:4},(_,i)=>['root-'+i,'Root '+i]), [addedId, 'Books'], [retainedId, 'Laptops']].map(([id, nameEn]) =>
       ({ ...base, id, nameEn, parentId: null, _count: { products: 0, children: 0 } }));
+    rows.find(row=>row.id===retainedId).parentId=originalId;
     if (!searchParams.has('active')) return response({data:{kind:'categories',items:rows,pagination:{...pagination,total:3}}});
     assert.equal(searchParams.get('active'), 'true');
-    return response({ data: { kind: 'categories', items: [rows[page-1]], pagination: { ...pagination, total: 21, totalPages: 2 } } });
+    const filtered = rows.filter(row => row.nameEn.includes(searchParams.get('q') || ''));
+    return response({ data: { kind: 'categories', items: filtered, pagination: { ...pagination, total: filtered.length } } });
   });
   let renderer;
   await act(async () => { renderer = TestRenderer.create(React.createElement(AdminResourceManager, { lang: 'en', initialKind: 'use-case-tags', onEditingChange() {} })); });
@@ -861,20 +1058,27 @@ test('tag editor retains off-page categories, removes explicitly and refreshes a
   await act(async () => { button(renderer.root, 'Choose category').props.onClick(); });
   await act(async () => { await wait(); });
   const panel = () => renderer.root.findByProps({ id: button(renderer.root, 'Close category list').props['aria-controls'] });
-  assert.equal(panel().findByProps({ type: 'checkbox' }).props.checked, true);
+  assert.equal(panel().findAllByProps({ type: 'checkbox' }).length, 5);
+  assert.equal(panel().findAllByProps({ type: 'checkbox' })[0].props.checked, true);
   await act(async () => { panel().findByProps({ 'aria-label': 'Next page' }).props.onClick(); });
   await act(async () => { await wait(); });
   await act(async () => { panel().findByProps({ type: 'checkbox' }).props.onChange(); });
+  await act(async () => { panel().findByProps({maxLength:120}).props.onChange({target:{value:'Devices'}}); });
+  await act(async () => { await wait(); });
+  assert.equal(panel().findAllByProps({type:'checkbox'}).length,1);
+  assert.ok(renderer.root.findByProps({'aria-label':'Remove Books'}));
   const remove = renderer.root.findByProps({ 'aria-label': 'Remove Devices' });
   await act(async () => { remove.props.onClick(); });
   await act(async () => { renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); await wait(20); });
   assert.deepEqual(writes, [{ id: product.id, expectedUpdatedAt: product.updatedAt, categoryIds: [retainedId, addedId] }]);
   await act(async () => {await wait();});
   assert.deepEqual(reads.slice(-2), ['/api/admin/taxonomy/use-case-tags', '/api/admin/taxonomy/categories']);
-  assert.match(JSON.stringify(renderer.toJSON()), /Associated categories.*Laptops, Books/);
+  assert.match(JSON.stringify(renderer.toJSON()), /Main categories.*Books/);
   assert.equal(reads.filter((path) => path.endsWith('/use-case-tags')).length, 3);
   await act(async () => button(renderer.root, 'Edit').props.onClick());
-  for (const name of ['Laptops', 'Books']) assert.ok(renderer.root.findByProps({ 'aria-label': 'Remove ' + name }));
+  assert.ok(renderer.root.findByProps({ 'aria-label': 'Remove Books' }));
+  assert.ok(renderer.root.findByType('details').findAllByType('bdi').some(node=>node.children.includes('Laptops')));
+  assert.equal(renderer.root.findAllByProps({ 'aria-label': 'Remove Laptops' }).length,0);
   assert.equal(renderer.root.findAllByProps({ 'aria-label': 'Remove Devices' }).length, 0);
   await act(async () => renderer.unmount());
 });
@@ -884,21 +1088,28 @@ test('category editor excludes self and direct children, and preserves the draft
     createdAt: product.updatedAt, updatedAt: product.updatedAt, _count: { products: 1, children: 1 } };
   const child = { ...parent, id: '550e8400-e29b-41d4-a716-446655440019', parentId: parent.id, slug: 'phones', nameEn: 'Phones' };
   const other = { ...parent, id: '550e8400-e29b-41d4-a716-446655440018', slug: 'equipment', nameEn: 'Equipment' };
+  const grandchild = { ...child, id: '550e8400-e29b-41d4-a716-446655440017', parentId: child.id, nameEn: 'Foldables' };
   const writes = [];
   context.mock.method(globalThis, 'fetch', async (url, init) => {
     if (String(url).endsWith('/api/version')) return version();
     if (init?.method === 'PATCH') { writes.push(JSON.parse(init.body)); return response({ requestId: 'ref-123', error: { code: 'TAXONOMY_REFERENCED', message: 'Referenced' } }, 409); }
-    return response({ data: { kind: 'categories', items: [parent, child, other], pagination: { page: 1, total: 3, totalPages: 1, limit: 20 } } });
+    const items = new URL(url).searchParams.has('active') ? [grandchild, other] : [parent, child, other, grandchild];
+    return response({ data: { kind: 'categories', items, pagination: { page: 1, total: items.length, totalPages: 1, limit: 20 } } });
   });
   let renderer;
   await act(async () => { renderer = TestRenderer.create(React.createElement(AdminResourceManager, { lang: 'en', initialKind: 'categories', onEditingChange() {} })); });
   await act(async () => { await wait(); });
-  await act(async () => { renderer.root.findAllByType('a').find(n=>n.props['aria-label'] === 'Edit Devices').props.onClick(); });
+  await act(async () => { renderer.root.findAllByType('a').find(link => link.props['aria-label'] === 'Edit category — Devices').props.onClick(); });
   await act(async () => { button(renderer.root, 'Choose category').props.onClick(); });
   await act(async () => { await wait(); });
   const panel = renderer.root.findByProps({ id: button(renderer.root, 'Close category list').props['aria-controls'] });
-  assert.equal(panel.findAllByProps({ type: 'radio' }).length, 1);
-  assert.ok(panel.findAllByType('bdi').some((node) => node.children.includes('Equipment')));
+  const [root, available] = panel.findAllByType('input').filter(node => node.props.type === 'radio');
+  assert.deepEqual(panel.findAllByType('bdi').map(node => node.children[0]), ['Equipment']);
+  assert.equal(root.props.checked, true);
+  await act(async () => available.props.onChange());
+  assert.equal(available.props.checked, true);
+  await act(async () => root.props.onChange());
+  assert.equal(root.props.checked, true);
   const active = renderer.root.findByType('form').findAllByType('label').find((node) => node.children.includes('Active')).findByType('input');
   await act(async () => { active.props.onChange({ target: { checked: false } }); });
   await act(async () => { renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); await wait(10); });
@@ -989,9 +1200,10 @@ test('category and both banner kinds attach only a selected READY image in a ver
     await act(async () => { renderer = TestRenderer.create(React.createElement(AdminResourceManager, { lang: 'en', initialKind: kind, onEditingChange() {} })); });
     await act(async () => { await wait(); });
     await act(async () => { button(renderer.root, 'Edit').props.onClick(); });
-    await act(async () => { button(renderer.root, 'Choose managed media').props.onClick(); });
-    assert.deepEqual(renderer.root.findAllByType('button').map(node => node.props['aria-label']).filter(label => label?.startsWith('Add ')), ['Add JPEG image 1']);
-    await act(async () => { renderer.root.findByProps({ 'aria-label': 'Add JPEG image 1' }).props.onClick(); });
+    await act(async () => { button(renderer.root, kind === 'categories' ? 'Choose image' : 'Choose managed media').props.onClick(); });
+    const action = kind === 'categories' ? 'Select ' : 'Add ';
+    assert.deepEqual(renderer.root.findAllByType('button').map(node => node.props['aria-label']).filter(label => label?.startsWith(action)), [action + 'JPEG image 1']);
+    await act(async () => { button(renderer.root, action + 'JPEG image 1').props.onClick(); });
     await act(async () => { await renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
     assert.deepEqual(writes.at(-1), { id: product.id, expectedUpdatedAt: date, mediaId });
     await act(async () => renderer.unmount());
@@ -1042,7 +1254,7 @@ test('service gallery hydrates sortOrder before editing alt text and retains ima
   let renderer;
   await act(async () => { renderer = TestRenderer.create(React.createElement(AdminResourceManager, { lang: 'ar', initialKind: 'services', onEditingChange() {} })); });
   await act(async () => { await wait(); });
-  await act(async () => button(renderer.root, 'تعديل').props.onClick());
+  await act(async () => button(renderer.root, 'تعديل خدمة — صيانة').props.onClick());
   await act(async () => renderer.root.findByProps({ 'aria-label': 'النص البديل بالعربية 1' }).props.onChange({ target: { value: 'صيانة' } }));
   await act(async () => { await renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
   assert.deepEqual(writes, [{ id: item.id, expectedUpdatedAt: item.updatedAt, galleryConfiguration: { items: [
@@ -1159,7 +1371,7 @@ test('offer save keeps a rejected draft and refreshes server state and operation
     await act(async () => {await wait();});
     assert.equal(reads, 3);
     await act(async()=>{ await wait(20); });
-    assert.equal(renderer.root.findByProps({'aria-label':'Edit Server title — Product'}).props.href, '/offers/' + item.id + '/edit');
+    assert.equal(renderer.root.findByProps({'aria-label':'Edit offer — Server title — Product'}).props.href, '/offers/' + item.id + '/edit');
     assert.equal(renderer.root.findAllByType('time')[0].props.dateTime, item.startsAt);
     assert.ok(renderer.root.findAllByType('p').some((node) => node.children.includes('Active')));
   } finally { await act(async () => renderer.unmount()); }
@@ -1181,7 +1393,7 @@ test('banner limit explains inactive records and preserves the draft and existin
   await act(async () => { renderer = TestRenderer.create(React.createElement(AdminResourceManager, { lang: 'ar', initialKind: 'banners', onEditingChange() {} })); });
   try {
     await act(async () => { await wait(); });
-    await act(async () => button(renderer.root, 'تعديل').props.onClick());
+    await act(async () => button(renderer.root, 'تعديل بانر — بانر').props.onClick());
     const select = renderer.root.findByType('form').findAllByType('select').find((node) => node.props.value === 'HERO');
     await act(async () => select.props.onChange({ target: { value: 'PROMO' } }));
     await act(async () => { await renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
@@ -1216,7 +1428,7 @@ test('service filter changes take precedence over a pending post-save refresh', 
     await act(async () => { await wait(); });
     await act(async () => { old.resolve(list([item])); });
     assert.deepEqual(queries, [null, null, null, 'false']);
-    assert.equal(renderer.root.findByProps({ 'aria-label': 'Edit Archived service' }).props.href.includes('/edit'), true);
+    assert.equal(renderer.root.findByProps({ 'aria-label': 'Edit service — Archived service' }).props.href.includes('/edit'), true);
   } finally { await act(async () => renderer.unmount()); }
 });
 
@@ -1261,7 +1473,7 @@ test('direct product edit scans past page one, loads references once and cancels
     assert.equal(renderer.root.findAllByType('table').length,0);
     assert.equal(renderer.root.findAllByType('form').length,1);
     assert.deepEqual(reads.map(q=>[q.page,q.limit,q.includeReferences]),[['1','50','true'],['2','50',undefined]]);
-    await act(async()=>button(renderer.root,'Cancel').props.onClick());
+    await act(async()=>button(renderer.root,'Discard changes').props.onClick());
     assert.equal(window.location.pathname+window.location.search,'/products?page=2&sort=name');
     assert.equal(renderer.root.findAllByType('form').length,0);
     await act(async()=>{await wait();});
@@ -1390,6 +1602,9 @@ test('tag list shares paginated reads, links localized products and reports an u
     await act(async()=>{await wait(30);});
     const href='/products/'+product.id+'/edit?from='+encodeURIComponent('/taxonomy/use-case-tags?q=gaming');
     const link=()=>view.root.findByProps({href}).findByType('bdi');
+    assert.deepEqual(pages,[1]);
+    await act(async()=>button(view.root,'View linked products').props.onClick());
+    await act(async()=>{await wait(30);});
     assert.equal(link().children[0],'Product');
     assert.ok(view.root.findAllByType('p').some(node=>node.children.includes('Some linked products could not be resolved.')));
     assert.ok(view.root.findAllByType('p').some(node=>node.children.includes('No linked products.')));
@@ -1397,6 +1612,62 @@ test('tag list shares paginated reads, links localized products and reports an u
     await act(async()=>view.update(element(Screen,{lang:'ar'})));
     assert.equal(link().children[0],'منتج');
     assert.deepEqual(pages,[1,2]);
+  } finally { if(view) await act(async()=>view.unmount()); }
+});
+
+test('category root preview follows active ID chains and rejects ambiguous, cyclic and incomplete ancestry', async () => {
+  const {activeCategoryRoot} = await import('./category-tree.ts');
+  const node = (id,parentId,isActive=true)=>({id,parentId,isActive});
+  const root=node('a',null), other=node('b',null), middle=node('m','a'), leaf=node('l','m');
+  const rows=[root,other,middle,leaf];
+  assert.equal(activeCategoryRoot(rows,'a'),'a');
+  assert.equal(activeCategoryRoot(rows,'l'),'a');
+  assert.equal(activeCategoryRoot([root,other,{...middle,parentId:'b'},leaf],'l'),'b');
+  for (const invalid of [[leaf],[...rows,middle],[root,leaf,{...middle,isActive:false}],[leaf,{...middle,parentId:'l'}]]) {
+    assert.equal(activeCategoryRoot(invalid,'l'),undefined);
+  }
+});
+
+test('both product forms preview root-only uses without offering a persistable inherited choice', async context => {
+  const categories=[{id:'root',parentId:null,isActive:true},{id:'child',parentId:'root',isActive:true},{id:'leaf',parentId:'child',isActive:true}];
+  const tag=(id,nameEn,categoryIds)=>({id,nameEn,nameAr:nameEn,slug:id,categoryIds,isActive:true,sortOrder:1,createdAt:product.updatedAt,updatedAt:product.updatedAt,_count:{products:0,categories:1}});
+  const tags=[tag('one','Direct',['leaf']),tag('two','Ancestor only',['root']),tag('three','Other',['elsewhere'])];
+  context.mock.method(globalThis,'fetch',async()=>response({data:{kind:'use-case-tags',items:tags,pagination:{page:1,limit:5,total:3,totalPages:1}}}));
+  for(const creating of [true,false]) {
+    let view;
+    try {
+      await act(async()=>{view=TestRenderer.create(element(ProductTagPicker,{lang:'en',categoryId:'leaf',categories,creating,value:[],onChange:assert.fail}));});
+      await act(async()=>{await wait(30);});
+      await act(async()=>button(view.root,'Preview main-category uses').props.onClick());
+      await act(async()=>{await wait(30);});
+      const text=JSON.stringify(view.toJSON());
+      assert.match(text,/Preview only/); assert.match(text,/Ancestor only/); assert.doesNotMatch(text,/Other/);
+      const checks=view.root.findAllByProps({type:'checkbox'});
+      assert.equal(checks.length,1); assert.equal(checks[0].props.disabled,creating);
+    } finally { if(view) await act(async()=>view.unmount()); }
+  }
+});
+
+test('a product-use card previews three names, expands in pages of five and collapses independently', async context => {
+  const { LinkedProducts, linkedCount }=await import('../features/products/ProductReferences.tsx');
+  const products=Array.from({length:8},(_,i)=>({id:'p'+i,name:{ar:'منتج '+i,en:'Item '+i}}));
+  const item={id:'use',_count:{products:8}};
+  const directory={result:{tags:new Map([['use',products]]),products,incompleteTags:false},retry:assert.fail,loadMore:assert.fail};
+  assert.equal(linkedCount({id:'unknown'}),undefined);
+  let view;
+  try {
+    const from='/taxonomy/use-case-tags?page=2';
+    const Screen=routed(from,()=>element(LinkedProducts,{lang:'en',item,directory,from}));
+    await act(async()=>{view=TestRenderer.create(element(Screen,{lang:'en'}));});
+    const names=()=>view.root.findAllByType('a').map(a=>a.findByType('bdi').children[0]);
+    assert.deepEqual(names(),['Item 0','Item 1','Item 2']);
+    await act(async()=>button(view.root,'View linked products').props.onClick());
+    assert.equal(names().length,5);
+    await act(async()=>button(view.root,'Next page').props.onClick());
+    assert.deepEqual(names(),['Item 5','Item 6','Item 7']);
+    assert.equal(view.root.findAllByType('a')[0].props.href,'/products/p5/edit?from=%2Ftaxonomy%2Fuse-case-tags%3Fpage%3D2');
+    await act(async()=>button(view.root,'Show less').props.onClick());
+    assert.equal(names().length,3); assert.equal(button(view.root,'Next page'),undefined);
   } finally { if(view) await act(async()=>view.unmount()); }
 });
 
@@ -1470,11 +1741,47 @@ test('long dropdowns search the displayed names while retaining disabled choices
   assert.deepEqual(actions, ['prevent submit', 'open']);
 });
 
+test('gallery removal has a focusable bilingual tooltip and waits for both draft and saved references to clear', async () => {
+  const image = {key:'one',id:'one',altAr:null,altEn:null};
+  const users = ['one','one'];
+  let changes=0, view;
+  const render = (usedImageKeys,savedImageIds,lang='en') => element(GalleryEditor,{lang,productGallery:true,value:[image],usedImageKeys,savedImageIds,
+    onChange: rows => {assert.deepEqual(rows,[]); changes++;}});
+  try {
+    await act(async()=>{view=TestRenderer.create(render(users,['one']));});
+    const remove=()=>view.root.findByProps({'aria-label':'Remove image 1'});
+    assert.equal(remove().props['aria-disabled'],true);
+    assert.equal(remove().props.disabled,undefined);
+    await act(async()=>remove().props.onFocus());
+    assert.equal(view.root.findByProps({role:'tooltip'}).props.className,'gallery-tooltip');
+    await act(async()=>remove().props.onKeyDown({key:'Escape'}));
+    assert.equal(view.root.findByProps({role:'tooltip'}).props.className,'sr-only');
+    await act(async()=>remove().props.onClick());
+    assert.equal(changes,0);
+    assert.deepEqual(view.root.findByProps({role:'tooltip'}).children,['Image is used by a product option']);
+    await act(async()=>view.update(render(users,[],'ar')));
+    assert.deepEqual(view.root.findByProps({role:'tooltip'}).children,['الصورة مستخدمة في خيارات المنتج']);
+    await act(async()=>view.update(render(users.slice(1),['one'])));
+    await act(async()=>remove().props.onClick());
+    assert.equal(changes,0);
+    await act(async()=>view.update(render([],['one'])));
+    await act(async()=>remove().props.onClick());
+    assert.match(JSON.stringify(view.toJSON()),/reopen the product/);
+    assert.equal(changes,0);
+    await act(async()=>view.update(render([],[])));
+    await act(async()=>remove().props.onClick());
+    assert.equal(changes,1);
+  } finally { if(view) await act(async()=>view.unmount()); }
+});
+
 test('inline gallery holds the form during upload, suppresses double selection and adds only to the draft', async context => {
   const file = new File([new Uint8Array([137,80,78,71,13,10,26,10])], 'qa.png', {type:'image/png'});
   const gate = deferred();
   const id = '550e8400-e29b-41d4-a716-446655440019';
   const receipt = {id,publicId:'media/fixture',url:'https://example.com/fixture.png',sizeBytes:8,mimeType:'image/png'};
+  const options = [14,15].map((suffix,sortOrder)=>({id:'550e8400-e29b-41d4-a716-4466554400'+suffix,
+    value:String(suffix),priceUsdCents:500,stockStatus:'IN_STOCK',imageId:null,imageUrl:null,isActive:true,sortOrder}));
+  const stored = {...product,variants:{enabled:true,axisName:'Size',items:options,representative:null}};
   const writes=[];
   context.mock.method(globalThis,'fetch',async(url,init)=>{
     const path=new URL(url).pathname;
@@ -1484,7 +1791,7 @@ test('inline gallery holds the form during upload, suppresses double selection a
       return response({data:{items:[{...receipt,status:'READY',createdAt:product.updatedAt,updatedAt:product.updatedAt}],pagination:{page:1,limit:5,total:1,totalPages:1}}});
     }
     if(init.method==='PATCH')writes.push(path);
-    return list();
+    return list([stored]);
   });
   const renderer=await mount();
   try {
@@ -1493,6 +1800,10 @@ test('inline gallery holds the form during upload, suppresses double selection a
     const select=()=>input.props.onChange({currentTarget:{files:[file],value:''}});
     await act(async()=>{select();select();await wait(30);});
     const form=renderer.root.findByType('form');
+    const selectors=()=>form.findAllByType('select').filter(node=>node.props.id?.includes('-option-image-'));
+    assert.equal(selectors().length,2);
+    assert.ok(form.findByProps({alt:'qa.png'}).props.src.startsWith('blob:'));
+    assert.equal(selectors()[0].findAllByType('option').length,1);
     assert.equal(form.findByType('fieldset').props.disabled,true);
     await act(async()=>form.props.onSubmit({preventDefault(){}}));
     assert.deepEqual(writes,['/api/admin/media']);
@@ -1503,13 +1814,22 @@ test('inline gallery holds the form during upload, suppresses double selection a
     const remove=gallery.findByProps({'aria-label':'Remove image 1'});
     assert.equal(remove.props.type,'button');
     assert.equal(remove.props.title,'Remove image 1');
+    const keys = selectors().map(select=>select.findAllByType('option')[1].props.value);
+    assert.equal(keys[0],keys[1]);
+    assert.notEqual(keys[0],id);
+    await act(async()=>selectors()[0].props.onChange({target:{value:keys[0]}}));
+    await act(async()=>form.props.onSubmit({preventDefault(){}}));
+    assert.equal(selectors()[0].props.value,keys[0]);
+    assert.match(form.findByProps({role:'alert'}).findByType('span').children.join(''),/same save/);
+    assert.equal(remove.props['aria-disabled'],true);
+    await act(async()=>selectors()[0].props.onChange({target:{value:''}}));
     await act(async()=>remove.props.onClick());
     assert.equal(gallery.findAllByProps({className:'gallery-card'}).length,0);
     assert.deepEqual(writes,['/api/admin/media']);
   } finally {await act(async()=>renderer.unmount());}
 });
 
-test('the shared gallery explains creation in both languages and exposes uploads only for existing records', async () => {
+test('the product gallery supports create and edit in both languages; service creation retains its contract restriction', async () => {
   const { default: Gallery } = await import('../components/admin/GalleryEditor.tsx');
   for (const productGallery of [true, false]) {
     for (const lang of ['ar', 'en']) {
@@ -1519,8 +1839,11 @@ test('the shared gallery explains creation in both languages and exposes uploads
       try {
         await act(async () => { view = TestRenderer.create(render(true)); });
         assert.equal(view.root.findByType('section').props['aria-label'], title);
-        assert.equal(view.root.findAllByType('button').length, 0);
-        assert.match(view.root.findByType('p').children.join(''), lang === 'ar' ? /بعد إنشاء/ : /After creating/);
+        if (productGallery) assert.equal(view.root.findByProps({type:'file'}).props.multiple,true);
+        else {
+          assert.equal(view.root.findAllByType('button').length, 0);
+          assert.match(view.root.findByType('p').children.join(''), lang === 'ar' ? /بعد إنشاء/ : /After creating/);
+        }
         await act(async () => view.update(render(false)));
         assert.equal(view.root.findByProps({ type: 'file' }).props.multiple, true);
         const add = view.root.findByProps({ className: 'gallery-add' });
@@ -1562,4 +1885,178 @@ test('offer product picker keeps an off-page selection and requests only the fil
     assert.equal(view.root.findAllByType('nav').length,0);
     assert.equal(selected,product.id);
   } finally{if(view)await act(async()=>view.unmount());}
+});
+
+test('product options use the same approved description on create and edit across categories and locales', async context => {
+  let selected = 'cables';
+  context.mock.method(globalThis, 'fetch', async () => list([{ ...product, category: { ...product.category, id:selected }, attributes:[] }]));
+  for (const route of ['/products/new', '/products/' + product.id + '/edit']) {
+    const Screen = routed(route, () => element(ProductEditor, { id:route.endsWith('/edit') ? product.id : undefined }));
+    for (selected of ['cables', 'laptops']) {
+      let renderer;
+      try {
+        await act(async () => { renderer = TestRenderer.create(element(Screen, { lang:'en' })); });
+        assert.ok(renderer.root.findAllByType('p').some(node => node.children.includes('Add options if this product comes in different colors, sizes, or specifications.')));
+        await act(async () => renderer.update(element(Screen, { lang:'ar' })));
+        assert.ok(renderer.root.findAllByType('p').some(node => node.children.includes('أضف خيارات للمنتج إذا كان متوفراً بألوان أو أحجام أو مواصفات مختلفة.')));
+      } finally { if (renderer) await act(async () => renderer.unmount()); }
+    }
+  }
+});
+
+test('request header uses the language arrow, one page title and a safe list destination on direct entry', async context => {
+  context.mock.method(globalThis, 'fetch', async () => list([]));
+  for (const [lang, from, expected] of [
+    ['en', '', '/requests'],
+    ['ar', 'https://example.org/requests', '/requests'],
+    ['ar', '/requests?page=3&status=NEW&q=SKU', '/requests?page=3&status=NEW&q=SKU'],
+  ]) {
+    const path = '/requests/' + product.id + '/edit' + (from ? '?from=' + encodeURIComponent(from) : '');
+    const Screen = routed(path, () => element(RequestEditor, { id:product.id }));
+    let view;
+    try {
+      await act(async () => { view = TestRenderer.create(element(Screen, { lang })); });
+      const header = view.root.findByProps({ className:'management-page-header' });
+      const back = header.findByType('a');
+      assert.equal(header.findAllByType('h1').length, 1);
+      assert.equal(back.props.href, expected);
+      assert.equal(back.props['aria-label'], lang === 'ar' ? 'العودة إلى القائمة' : 'Back to list');
+      assert.match(back.findByType('svg').props.className, lang === 'ar' ? /arrow-right/ : /arrow-left/);
+      assert.equal(back.findByType('svg').props['aria-hidden'], 'true');
+    } finally { if (view) await act(async () => view.unmount()); }
+  }
+});
+
+test('equal customer message and internal note remain independent when changing status, discarding and saving', async context => {
+  const original = 'نفس النص\n  mixed  text';
+  const item = { id:product.id, customerName:'Fixture', customerPhone:'+000', productName:product.name, productSku:'SKU',
+    createdAt:product.updatedAt, updatedAt:product.updatedAt, status:'NEW', note:original, adminNotes:original,
+    productId:null, variant:null, usdPriceCentsSnapshot:101, usdRateSnapshot:10, sypPriceSnapshot:'900719925474099312345' };
+  const writes = [];
+  context.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (String(url).endsWith('/api/version')) return version();
+    if (init?.method === 'PATCH') {
+      writes.push(JSON.parse(init.body));
+      return response({data:{item:{...item, status:'CONTACTED'}}});
+    }
+    return list([item]);
+  });
+  const Screen = routed('/requests/'+item.id+'/edit', () => element(RequestEditor, {id:item.id}));
+  let view;
+  try {
+    await act(async () => { view=TestRenderer.create(element(Screen,{lang:'en'})); });
+    const card=view.root.findByType('article');
+    const notes=card.findByType('textarea');
+    const status=card.findByType('select');
+    const message=card.findByProps({className:'customer-message'}).findByType('p');
+    assert.equal(message.children.join(''), original);
+    assert.equal(notes.props.value, original);
+    await act(async () => notes.props.onChange({target:{value:'private draft'}}));
+    await act(async () => status.props.onChange({target:{value:'COMPLETED'}}));
+    assert.equal(card.findByProps({className:'request-status'}).children.join(''),'New');
+    assert.equal(message.children.join(''),original);
+    const discard=button(card,'Discard changes');
+    assert.equal(discard.props.type,'button');
+    await act(async () => discard.props.onClick());
+    assert.equal(status.props.value,'NEW');
+    assert.equal(notes.props.value,original);
+    assert.equal(writes.length,0);
+    assert.equal(button(card,'Save changes').props.disabled,true);
+    await act(async () => status.props.onChange({target:{value:'CONTACTED'}}));
+    await act(async () => button(card,'Save changes').props.onClick());
+    assert.deepEqual(writes,[{id:item.id,expectedUpdatedAt:item.updatedAt,status:'CONTACTED'}]);
+  } finally { if (view) await act(async () => view.unmount()); }
+});
+
+test('taxonomy sections select the actual nested pathname on direct entry in either language', async () => {
+  const { TaxonomyNavigation } = await import('../features/resources/TaxonomyNavigation.tsx');
+  const sections = ['categories','brands','use-case-tags'];
+  for (const [index, kind] of sections.entries()) {
+    for (const suffix of ['', '/new', '/'+product.id+'/edit']) {
+      const path = '/taxonomy/'+kind;
+      const Screen = routed(path+suffix, (_parts, props) => element(TaxonomyNavigation,{lang:props.lang}));
+      let view;
+      try {
+        await act(async () => { view=TestRenderer.create(element(Screen,{lang:'en'})); });
+        for (const lang of ['en','ar']) {
+          await act(async () => view.update(element(Screen,{lang})));
+          const nav=view.root.findByType('nav');
+          const links=nav.findAllByType('a');
+          assert.equal(nav.props['aria-label'],lang==='ar'?'تنظيم المنتجات':'Product Organization');
+          assert.deepEqual(links.map(link=>link.props.href),sections.map(section=>'/taxonomy/'+section));
+          assert.equal(links.filter(link=>link.props['aria-current']).length,1);
+          assert.equal(links[index].props['aria-current'],suffix?'location':'page');
+          assert.deepEqual(links.map(link=>link.children.join('')),lang==='ar'?['الفئات','العلامات التجارية','استخدامات المنتجات']:['Categories','Brands','Product Uses']);
+        }
+      } finally { if(view) await act(async () => view.unmount()); }
+    }
+  }
+});
+
+test('category cards preserve server order, localized parent relationships and a single native editor destination', async context => {
+  const parent = { id:product.id, slug:'devices', nameAr:'أجهزة', nameEn:'Devices', parentId:null,
+    sortOrder:981, isActive:false, _count:{products:0,children:1}, createdAt:product.updatedAt, updatedAt:product.updatedAt };
+  const child = { ...parent, id:'550e8400-e29b-41d4-a716-446655440092', parentId:parent.id, slug:'laptops', nameAr:'لابتوبات', nameEn:'Laptops', isActive:true, sortOrder:241 };
+  const missing = { ...child, id:'550e8400-e29b-41d4-a716-446655440093', parentId:'550e8400-e29b-41d4-a716-446655440099' };
+  const original='/taxonomy/categories?q=all&page=2';
+  context.mock.method(globalThis,'fetch',async url=>{
+    const params=new URL(url).searchParams;
+    const lookup=params.get('limit')==='50';
+    return response({data:{kind:'categories',items:lookup?[]:[child,parent,missing],pagination:{
+      page:lookup?1:2,limit:lookup?50:7,total:lookup?0:10,totalPages:lookup?0:2}}});
+  });
+  const Screen=routed(original,(parts)=>parts.length===3?element(ResourceList,{kind:'categories'}):element('p',null,'Editor'));
+  let view;
+  try {
+    await act(async()=>{view=TestRenderer.create(element(Screen,{lang:'en'}));});
+    await act(async()=>{await wait();});
+    await act(async()=>{await wait(30);});
+    const cards=()=>view.root.findAllByType('li').filter(node=>node.props.className?.includes('resource-card'));
+    assert.equal(cards().length,3);
+    const links=cards().map(card=>card.findByType('a'));
+    assert.deepEqual(links.map(link=>link.props.href),[child,parent,missing].map(row=>'/taxonomy/categories/'+row.id+'/edit?from='+encodeURIComponent(original)));
+    assert.equal(links[0].props['aria-label'],'Edit category — Laptops');
+    assert.equal(links[0].props.title,links[0].props['aria-label']);
+    assert.equal(links[0].findByType('svg').props['aria-hidden'],'true');
+    const metadata=()=>cards().map(card=>JSON.stringify(card.findByProps({className:'resource-meta'}).children.map(node=>typeof node==='string'?node:node.children.join(''))));
+    assert.match(metadata()[0],/Under: .*Devices.*Inactive/);
+    assert.match(metadata()[1],/Main category/);
+    assert.match(metadata()[2],/Under: .*Category unavailable/);
+    await act(async()=>view.update(element(Screen,{lang:'ar'})));
+    assert.match(metadata()[0],/ضمن: .*أجهزة.*غير فعّالة/);
+    assert.match(metadata()[1],/فئة رئيسية/);
+    assert.doesNotMatch(JSON.stringify(view.toJSON()),/981|241|الترتيب/);
+    const {resourceDraft,resourcePayload}=await import('./admin-resources.ts');
+    assert.deepEqual(resourcePayload('categories',{...resourceDraft('categories',child),nameAr:'اسم'},child),
+      {id:child.id,expectedUpdatedAt:child.updatedAt,nameAr:'اسم'});
+    await act(async()=>cards()[0].findByType('a').props.onClick());
+    assert.equal(window.location.pathname,'/taxonomy/categories/'+child.id+'/edit');
+  } finally {if(view) await act(async()=>view.unmount());}
+});
+
+test('resource reset clears only supported criteria and preserves unrelated query context on page one', async context => {
+  context.mock.method(globalThis,'fetch',async url=>{
+    const {pathname,searchParams}=new URL(url);
+    const kind=pathname.split('/').at(-1);
+    return response({data:{kind,items:[],asOf:product.updatedAt,pagination:{page:Number(searchParams.get('page')),limit:7,total:15,totalPages:3}}});
+  });
+  for(const [kind,base,criteria,retained] of [
+    ['categories','/taxonomy/categories','q=x&status=false','kind=other'],
+    ['brands','/taxonomy/brands','q=x&status=true','kind=other'],
+    ['use-case-tags','/taxonomy/use-case-tags','q=x','kind=other'],
+    ['offers','/offers','q=x&status=SCHEDULED','kind=other'],
+    ['banners','/banners','kind=HERO&status=false','q=context'],
+    ['services','/services','q=x','kind=other'],
+  ]){
+    const Screen=routed(base+'?view=saved&'+retained+'&page=2&'+criteria,()=>element(ResourceList,{kind}));
+    let view;
+    try{
+      await act(async()=>{view=TestRenderer.create(element(Screen,{lang:'en'}));});
+      const clear=button(view.root,'Clear filters');
+      assert.equal(clear.props.type,'button');
+      await act(async()=>clear.props.onClick());
+      assert.equal(window.location.search,'?view=saved&'+retained);
+      assert.equal(button(view.root,'Clear filters'),undefined);
+    }finally{if(view)await act(async()=>view.unmount());}
+  }
 });

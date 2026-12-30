@@ -1,5 +1,6 @@
-import { laptopFieldFor } from './product-specifications.ts';
+import { laptopFieldFor, specificationIdentity, resolveTranslatedSpecifications } from './product-specifications.ts';
 import { creationSlug } from './creation-slug.ts';
+import { ApiError } from './api.ts';
 import { readProductUses, isSuitableUse } from './product-uses.ts';
 import type { AdminProduct, StockStatus } from '../types/api.ts';
 import { hydrateGallery, serializeGallery, type GalleryDraft, type GalleryItem } from './gallery.ts';
@@ -8,7 +9,7 @@ const MAX_CENTS = 100_000_000n;
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const normalizeValue = (value: string) => value.trim().replace(/\s+/gu, ' ').toLocaleLowerCase('en-US');
-const normalizeAttribute = (value: string) => normalizeValue(value);
+const normalizeAttribute = specificationIdentity;
 
 export class ProductEditorError extends Error {}
 
@@ -31,10 +32,11 @@ export function formatUsdCents(cents: number): string {
 
 export type VariantDraft = {
   key: string; id?: string; value: string; priceUsd: string; stockStatus: StockStatus;
-  imageId: string; isActive: boolean;
+  imageId: string; draftImageKey?: string; isActive: boolean;
 };
 export type AttributeDraft = {
   key: string; id?: string; definitionId?: string; valueId?: string;
+  replaceByText?: true;
   nameAr: string; nameEn: string; valueAr: string; valueEn: string;
 };
 export type ProductDraft = {
@@ -43,6 +45,7 @@ export type ProductDraft = {
   stockStatus: StockStatus; isActive: boolean; variantsEnabled: boolean; axisName: string;
   variants: VariantDraft[];
   attributes: AttributeDraft[];
+  pendingSpecification?: AttributeDraft;
   attributeCreateMissing?: boolean;
   gallery?: GalleryDraft[];
   useCaseTagIds?: string[];
@@ -76,7 +79,7 @@ export type ProductPatchPayload = {
 export function emptyProductDraft(): ProductDraft {
   return { slugSeed: crypto.randomUUID(), slug: '', nameAr: '', nameEn: '', descriptionAr: '', descriptionEn: '', priceUsd: '',
     categoryId: '', brandId: '', useCaseTagIds: [], condition: 'NEW', stockStatus: 'IN_STOCK', isActive: true,
-    variantsEnabled: false, axisName: '', variants: [], attributes: [], attributeCreateMissing: false };
+    variantsEnabled: false, axisName: '', variants: [], gallery: [], attributes: [], attributeCreateMissing: false };
 }
 
 /** The Admin DTO must include the complete list and stable IDs before we can
@@ -114,7 +117,7 @@ export function draftFromProduct(product: AdminProduct): ProductDraft {
     brandId: product.brand.id, condition: product.condition, stockStatus: product.stockStatus,
     isActive: product.isActive, variantsEnabled: product.variants?.enabled ?? false,
     axisName: product.variants?.axisName ?? '',
-    variants: (product.variants?.items ?? []).slice().sort((a, b) => a.sortOrder - b.sortOrder).map((item) => ({ key: item.id, id: item.id,
+    variants: (product.variants?.items ?? []).slice().sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id)).map((item) => ({ key: item.id, id: item.id,
       value: item.value, priceUsd: formatUsdCents(item.priceUsdCents), stockStatus: item.stockStatus,
       imageId: item.imageId ?? '', isActive: item.isActive })),
     attributes: attributeSourceStatus(product) === 'ready' ? product.attributes!.slice().sort((a, b) => a.sortOrder - b.sortOrder).map((item) => ({
@@ -128,6 +131,48 @@ export function draftFromProduct(product: AdminProduct): ProductDraft {
   };
 }
 
+// Draft array order is the sortOrder written by buildVariantConfiguration.
+export function defaultImageOption(draft: ProductDraft) {
+  if (!draft.variantsEnabled) return undefined;
+  const option = draft.variants.find(item => item.isActive && item.stockStatus !== 'OUT_OF_STOCK');
+  return option && draft.gallery?.some(image => image.key === optionImageKey(option)) ? option : undefined;
+}
+
+export function optionImageKey(option: VariantDraft) {
+  return option.draftImageKey ?? option.imageId;
+}
+
+export function productGalleryOrder(draft: ProductDraft) {
+  const option = defaultImageOption(draft);
+  const gallery = draft.gallery;
+  if (!option || !gallery) return gallery;
+  const key = optionImageKey(option);
+  if (gallery[0]?.key === key) return gallery;
+  return [...gallery.filter(item => item.key === key), ...gallery.filter(item => item.key !== key)];
+}
+
+function withOptionImage(option: VariantDraft, image?: GalleryDraft): VariantDraft {
+  return { ...option, imageId: image?.id ?? '', draftImageKey: image?.mediaId ? image.key : undefined };
+}
+
+export function selectOptionImage(draft: ProductDraft, optionKey: string, imageKey: string): ProductDraft {
+  const gallery = productGalleryOrder(draft);
+  const image = gallery?.find(row => row.key === imageKey);
+  if (imageKey && !image) return draft;
+  const next = { ...draft, gallery, variants: draft.variants.map(option =>
+    option.key === optionKey ? withOptionImage(option, image) : option) };
+  return { ...next, gallery: productGalleryOrder(next) };
+}
+
+export function changeProductGallery(draft: ProductDraft, gallery: GalleryDraft[]): ProductDraft {
+  const removed = draft.gallery?.filter(image => !gallery.some(row => row.key === image.key));
+  if (removed?.some(image => draft.variants.some(option => optionImageKey(option) === image.key))) return draft;
+  const option = defaultImageOption(draft);
+  if (!option || gallery[0]?.key === optionImageKey(option)) return { ...draft, gallery };
+  return { ...draft, gallery, variants: draft.variants.map(row =>
+    row.key === option.key ? withOptionImage(row, gallery[0]) : row) };
+}
+
 function required(value: string, name: string, max: number): string {
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > max) throw new ProductEditorError(`${name} is required (maximum ${max} characters).`);
@@ -139,6 +184,7 @@ function optional(value: string, name: string, max: number): string | undefined 
   return trimmed || undefined;
 }
 export function buildCreatePayload(draft: ProductDraft): ProductCreatePayload {
+  if (draft.gallery?.length) throw new ProductEditorError('Creating a product with a gallery in one save is unavailable. Your draft is still here.');
   const nameAr = required(draft.nameAr, 'Arabic name', 200);
   const nameEn = optional(draft.nameEn, 'English name', 200);
   const descriptionAr = optional(draft.descriptionAr, 'Arabic description', 10_000);
@@ -153,6 +199,9 @@ export function buildCreatePayload(draft: ProductDraft): ProductCreatePayload {
 }
 
 export function buildVariantConfiguration(draft: ProductDraft): VariantConfigurationPayload {
+  if (draft.variants.some(option => option.draftImageKey)) {
+    throw new ProductEditorError('A new gallery image cannot yet be linked to an option in the same save. Your draft is still here.');
+  }
   if (draft.variants.length > 100) throw new ProductEditorError('A product can have at most 100 variant values.');
   if (draft.variantsEnabled && !draft.variants.some((variant) => variant.isActive)) throw new ProductEditorError('An enabled axis needs at least one active value.');
   if (!draft.variantsEnabled && draft.variants.some((variant) => variant.isActive)) throw new ProductEditorError('Archive every active variant before disabling the axis.');
@@ -186,7 +235,8 @@ export function buildAttributeConfiguration(product: AdminProduct, draft: Produc
     if (attribute.id && (seenIds.has(attribute.id) || !existing.has(attribute.id))) throw new ProductEditorError('An attribute association ID is duplicated or no longer belongs to this product. Refresh before saving.');
     if (attribute.id) seenIds.add(attribute.id);
     const original = attribute.id ? existing.get(attribute.id) : undefined;
-    if (original && attribute.definitionId !== original.definitionId) throw new ProductEditorError('Attribute reference IDs changed. Refresh before saving.');
+    const explicitReplacement = original && attribute.replaceByText && !attribute.definitionId && !attribute.valueId;
+    if (original && !explicitReplacement && attribute.definitionId !== original.definitionId) throw new ProductEditorError('Attribute reference IDs changed. Refresh before saving.');
     const nameAr = required(attribute.nameAr, 'Arabic attribute name', 80).replace(/\s+/gu, ' ');
     const valueAr = required(attribute.valueAr, 'Arabic attribute value', 160).replace(/\s+/gu, ' ');
     const nameEn = optional(attribute.nameEn, 'English attribute name', 80);
@@ -213,8 +263,8 @@ export function buildAttributeConfiguration(product: AdminProduct, draft: Produc
       if (original && (attribute.nameAr !== original.name.ar || attribute.nameEn !== (original.name.en ?? '') || (attribute.valueId === original.valueId && (attribute.valueAr !== original.value.ar || attribute.valueEn !== (original.value.en ?? ''))))) throw new ProductEditorError('Existing canonical labels cannot be edited. Remove the association and select another value.');
       return { ...(attribute.id ? { id: attribute.id } : {}), definitionId: attribute.definitionId, valueId: attribute.valueId, sortOrder };
     }
-    if (attribute.id) throw new ProductEditorError('Existing associations must retain their reference IDs.');
-    return { nameAr, ...(nameEn ? { nameEn } : {}),
+    if (attribute.id && !explicitReplacement) throw new ProductEditorError('Existing associations must retain their reference IDs.');
+    return { ...(explicitReplacement ? { id: original.id } : {}), nameAr, ...(nameEn ? { nameEn } : {}),
       valueAr, ...(valueEn ? { valueEn } : {}), sortOrder };
   });
   return { items, createMissing: draft.attributeCreateMissing === true };
@@ -268,9 +318,11 @@ export function buildPatchPayload(product: AdminProduct, draft: ProductDraft): P
     patch.variantConfiguration = buildVariantConfiguration(draft);
   }
   if (attributesChanged(product, draft)) patch.attributeConfiguration = buildAttributeConfiguration(product, draft);
-  if (JSON.stringify(draft.gallery) !== JSON.stringify(originalDraft.gallery)) {
-    if (!originalDraft.gallery || !draft.gallery) throw new ProductEditorError('The existing gallery could not be verified.');
-    patch.galleryConfiguration = serializeGallery(originalDraft.gallery, draft.gallery, draft.variants.flatMap((variant) => variant.imageId ? [variant.imageId] : []));
+  const gallery = productGalleryOrder(draft);
+  if (JSON.stringify(gallery) !== JSON.stringify(originalDraft.gallery)) {
+    if (!originalDraft.gallery || !gallery) throw new ProductEditorError('The existing gallery could not be verified.');
+    const referenced = [...draft.variants, ...originalDraft.variants].flatMap(row => row.imageId ? [row.imageId] : []);
+    patch.galleryConfiguration = serializeGallery(originalDraft.gallery, gallery, referenced);
   }
   if (JSON.stringify(draft.useCaseTagIds) !== JSON.stringify(originalDraft.useCaseTagIds)) {
     if (!originalDraft.useCaseTagIds || !draft.useCaseTagIds || draft.useCaseTagIds.length > 20 || new Set(draft.useCaseTagIds).size !== draft.useCaseTagIds.length || draft.useCaseTagIds.some((id) => !UUID.test(id))) throw new ProductEditorError('The selected product uses could not be verified.');
@@ -336,11 +388,29 @@ export async function saveProductDraft(
     if (!await verifyRelease()) {
       throw new ProductEditorError('attributeConfiguration' in payload ? ATTRIBUTE_WRITE_UNAVAILABLE : 'The configured API release could not be verified.');
     }
+    if ('attributeConfiguration' in payload && payload.attributeConfiguration) {
+      const configuration = payload.attributeConfiguration;
+      const items = await resolveTranslatedSpecifications(configuration.items);
+      const saved = await mutate(method, { ...payload, attributeConfiguration: { ...configuration, items } });
+      // Another product can create a canonical label between the lookup and our PATCH.
+      for (const item of items) {
+        if (!('nameAr' in item) || !(item.nameEn || item.valueEn)) continue;
+        const row = attributeSourceStatus(saved) === 'ready' && saved.attributes?.find(row => row.sortOrder === item.sortOrder);
+        if (!row || (item.id && item.id !== row.id) || normalizeAttribute(row.name.ar) !== normalizeAttribute(item.nameAr) ||
+          normalizeAttribute(row.value.ar) !== normalizeAttribute(item.valueAr) ||
+          (item.nameEn && normalizeAttribute(row.name.en ?? '') !== normalizeAttribute(item.nameEn)) ||
+          (item.valueEn && normalizeAttribute(row.value.en ?? '') !== normalizeAttribute(item.valueEn))) {
+          throw new ApiError('The saved specification differs from the draft. Review the product before retrying.', 200, undefined, 'UNCONFIRMED_SAVE');
+        }
+      }
+      return saved;
+    }
     return mutate(method, payload);
   }
   try {
+    if (draft.pendingSpecification) throw new ProductEditorError('Apply or cancel the open specification before saving the product.');
     if (!current && draft.useCaseTagIds?.length) throw new ProductEditorError('Create the product before attaching suitable uses.');
-    if (!current && draft.gallery?.length) throw new ProductEditorError('Create the product before attaching images. Your draft is still here.');
+    if (!current && draft.gallery?.length) throw new ProductEditorError('Creating a product with a gallery in one save is unavailable. Your draft is still here.');
     if (!current && (draft.attributes.length || Object.values(draft.laptopSpecs ?? {}).some(Boolean))) throw new ProductEditorError('Specifications can only be saved on an existing product. Your draft is still here.');
     if (!current && draft.variantsEnabled) {
       if (draft.isActive) throw new ProductEditorError('New variant products must be created hidden.');
