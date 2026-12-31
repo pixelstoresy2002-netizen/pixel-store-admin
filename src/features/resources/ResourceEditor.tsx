@@ -23,6 +23,9 @@ import {
   serializeServiceContent,
   type ServiceContentItem,
 } from '@/lib/service-content';
+import { checkCategoryChanges, categoryFeedback, CategorySelectionError } from '@/lib/product-use-categories';
+import ProductUseCategories from '@/components/admin/ProductUseCategories';
+import CategoryImageField from '@/components/admin/CategoryImageField';
 import CategoryRelationshipPicker from '@/components/admin/CategoryRelationshipPicker';
 import ServiceContentEditor from '@/components/admin/ServiceContentEditor';
 import SafeImage from '@/components/admin/SafeImage';
@@ -78,14 +81,15 @@ export default function ResourceEditor({ kind, id }: { kind: ResourceKind; id?: 
     },
     [kind, id],
   );
-  return (
+  const compact = kind === 'categories' || kind === 'use-case-tags';
+  const content = (
     <>
       <PageHeader href={route.back} title={`${id ? t.edit : t.create} ${id && lang === 'ar' && isTaxonomy(kind)
         ? taxonomyEditNamesAr[kind]
         : resourceNames[kind][lang]}`} />
       <RecordLoader key={kind + (id ?? 'new')} load={load}>
         {({ item }) => <>
-          {item && isTaxonomy(kind) && <p className="text-sm text-slate-600"><bdi>{String(
+          {item && isTaxonomy(kind) && <p className={compact ? 'use-record-name' : 'text-sm text-slate-600'}><bdi>{String(
             kind === 'brands' ? item.name : item[lang === 'ar' ? 'nameAr' : 'nameEn'] || item.nameAr || item.nameEn
           )}</bdi></p>}
           <ResourceForm kind={kind} item={item} finish={route.finish} />
@@ -93,6 +97,7 @@ export default function ResourceEditor({ kind, id }: { kind: ResourceKind; id?: 
       </RecordLoader>
     </>
   );
+  return compact ? <div className="use-editor-page">{content}</div> : content;
 }
 function ResourceForm({
   kind,
@@ -110,6 +115,8 @@ function ResourceForm({
   const offerProduct = products.find(product => product.id === item?.productId);
   const editorErrorId = useId();
   const [editor, updateEditor] = useState(() => initialEditor(kind, item));
+  const useCategoryIds = kind === 'use-case-tags' ? String(editor.draft.categoryIds).split(',').map(id => id.trim()).filter(Boolean) : [];
+  const savedCategoryIds = Array.isArray(item?.categoryIds) ? item.categoryIds : [];
   function setEditor(next: typeof editor) {
     if (!savingRef.current) {
       setDirty(true);
@@ -132,10 +139,7 @@ function ResourceForm({
   const reloadOnClose =
     saveError instanceof ResourceMutationUncertain ||
     (saveError instanceof ApiError && reloadCodes.has(saveError.code ?? ''));
-  const savedImage = typeof item?.imageUrl === 'string' ? item.imageUrl : '';
-  const hasSavedImage = Boolean(savedImage || item?.imagePublicId);
-  const preview = String(editor.draft.__previewUrl || (editor.draft.__clearMedia ? '' : savedImage));
-  const hasImage = Boolean(preview || (!editor.draft.__clearMedia && hasSavedImage));
+  const compact = kind === 'categories' || kind === 'use-case-tags';
   function close() {
     if (!savingRef.current && !uploadRef.current) finish();
   }
@@ -157,6 +161,7 @@ function ResourceForm({
         content.highlights = serializeServiceContent(editor.highlights, false);
       if (editor.workflow && JSON.stringify(editor.workflow) !== JSON.stringify(editor.initialWorkflow))
         content.workflowSteps = serializeServiceContent(editor.workflow, true);
+      if (kind === 'use-case-tags') await checkCategoryChanges(savedCategoryIds, useCategoryIds);
       await saveResource(kind, editor.draft, editor.item, gallery, content);
       setDirty(false);
       finish();
@@ -169,18 +174,15 @@ function ResourceForm({
   }
   return (
     <form
-      onChangeCapture={() => setDirty(true)}
+      onChangeCapture={event => {
+        if (!compact && !(event.target instanceof HTMLInputElement && event.target.type === 'search')) setDirty(true);
+      }}
       aria-labelledby={pageTitleId}
       aria-describedby={saveError ? editorErrorId : undefined}
       aria-busy={saving || uploading}
       onSubmit={submit}
-      className="management-card editor-card space-y-3"
+      className={compact ? 'management-card editor-card use-form' : 'management-card editor-card space-y-3'}
     >
-      {kind === 'use-case-tags' && <p className="text-sm text-slate-600">{lang === 'ar'
-        ? 'اختاري الفئات الرئيسية لهذا الاستخدام. سيشمل فروعها بعد تفعيل التوريث في الخادم. تُدار روابط المنتجات من نموذج المنتج.'
-        : 'Choose the main categories for this use. Their subcategories will be included when the server supports inheritance. Manage product assignments in the product editor.'}</p>}
-      {kind === 'use-case-tags' && item && <LinkedProducts directory={directory} lang={lang} item={item}
-        from={resourceBase(kind) + '/' + item.id + '/edit' + (route.params.size ? '?' + route.params.toString() : '')} />}
       {kind === 'offers' && (
         <div className="space-y-1 text-sm text-slate-600">
           {editor.item && <ReferenceStatus directory={directory} lang={lang} />}
@@ -202,6 +204,7 @@ function ResourceForm({
             ? lang === 'ar'
               ? 'تعذّر تأكيد نتيجة الحفظ. أعد تحميل القائمة قبل المحاولة.'
               : 'The save result could not be confirmed. Reload the list before retrying.'
+            : saveError instanceof CategorySelectionError ? categoryFeedback[saveError.reason][lang]
             : saveError instanceof ApiError
               ? apiFeedback(saveError, lang, t.error)
               : saveError instanceof ServiceContentError
@@ -217,6 +220,10 @@ function ResourceForm({
             )}{' '}
           {(saveError instanceof ApiError || saveError instanceof ResourceMutationUncertain) &&
             saveError.requestId && <span dir="ltr">({saveError.requestId})</span>}
+          {saveError instanceof CategorySelectionError && <button type="button" className="ms-2 underline" onClick={() => {
+            setEditor({ ...editor, draft: { ...editor.draft, categoryIds: savedCategoryIds.join(', ') } });
+            setSaveError(null);
+          }}>{lang === 'ar' ? 'استعادة اختيار الفئات المحفوظ' : 'Restore saved category selection'}</button>}
           {reloadOnClose && (
             <button type="button" onClick={close} className="ms-2 font-bold underline">
               {lang === 'ar' ? 'تجاهل المسودة وتحديث القائمة' : 'Discard draft and reload list'}
@@ -224,46 +231,13 @@ function ResourceForm({
           )}
         </p>
       )}
-      <fieldset disabled={saving || uploading} aria-busy={saving || uploading} className="grid gap-3 border-0 p-0 sm:grid-cols-2">
+      <fieldset disabled={saving || uploading} aria-busy={saving || uploading} className={compact ? 'use-basic-grid' : 'grid gap-3 border-0 p-0 sm:grid-cols-2'}>
+        {compact && <legend>{lang === 'ar' ? 'المعلومات الأساسية' : 'Basic information'}</legend>}
         {resourceFields[kind]
-          .filter((field) => field.key !== 'slug' && !(editor.item && field.createOnly))
+          .filter((field) => field.key !== 'slug' && field.key !== 'categoryIds' && !(kind === 'categories' && (field.key === 'parentId' || field.key === 'mediaId')) && !(editor.item && field.createOnly))
           .map((field) =>
             field.key === 'productId' ? <ProductPicker key={field.key} lang={lang} value={String(editor.draft.productId)}
-              onChange={productId => setEditor({ ...editor, draft: { ...editor.draft, productId } })} /> : field.key === 'parentId' || field.key === 'categoryIds' ? (
-              <CategoryRelationshipPicker
-                key={field.key}
-                lang={lang}
-                multiple={field.key === 'categoryIds'}
-                categoryId={field.key === 'parentId' ? editor.item?.id : undefined}
-                selected={String(editor.draft[field.key] ?? '')
-                  .split(',')
-                  .map((id) => id.trim())
-                  .filter(Boolean)}
-                onChange={(ids) =>
-                  setEditor({ ...editor, draft: { ...editor.draft, [field.key]: ids.join(', ') } })
-                }
-              />
-            ) : field.key === 'mediaId' && kind === 'categories' ? (
-              <fieldset key={field.key} className="min-w-0 space-y-2">
-                <legend className="text-sm font-semibold">{lang === 'ar' ? 'صورة الفئة' : 'Category image'}</legend>
-                {editor.draft.parentId && <p className="text-xs text-slate-600">{lang === 'ar'
-                  ? 'تظهر الصورة في اختصار الفئة الفرعية ضمن الكتالوج.'
-                  : 'Shown on this subcategory’s quick-browse tile in the catalog.'}</p>}
-                {hasImage && <div className="w-28"><SafeImage key={preview} url={preview}
-                  alt={lang === 'ar' ? 'صورة الفئة المختارة' : 'Selected category image'} lang={lang} /></div>}
-                <ReadyMediaPicker lang={lang} singleImageLabel={hasImage ? (lang === 'ar' ? 'تغيير الصورة' : 'Change image') : (lang === 'ar' ? 'اختيار صورة' : 'Choose image')}
-                  selectedIds={editor.draft.mediaId ? [String(editor.draft.mediaId)] : []} selectedUrls={preview ? [preview] : []}
-                  onSelect={media => setEditor({ ...editor, draft: { ...editor.draft, mediaId: media.id, __previewUrl: media.url ?? '', __clearMedia: false } })} />
-                {hasImage && <button type="button" className="admin-action admin-action-secondary"
-                  onClick={() => setEditor({ ...editor, draft: { ...editor.draft, mediaId: '', __previewUrl: '', __clearMedia: hasSavedImage } })}>
-                  {lang === 'ar' ? 'إزالة الصورة' : 'Remove image'}
-                </button>}
-                {hasSavedImage && (editor.draft.__clearMedia || editor.draft.mediaId) && <button type="button" className="underline"
-                  onClick={() => setEditor({ ...editor, draft: { ...editor.draft, mediaId: '', __previewUrl: '', __clearMedia: false } })}>
-                  {lang === 'ar' ? 'استعادة الصورة الأصلية' : 'Restore original image'}
-                </button>}
-              </fieldset>
-            ) : field.key === 'mediaId' ? (
+              onChange={productId => setEditor({ ...editor, draft: { ...editor.draft, productId } })} /> : field.key === 'mediaId' ? (
               <fieldset key={field.key} className="min-w-0 space-y-2">
                 <legend className="text-sm font-semibold">{lang === 'ar' ? 'الصورة' : 'Image'}</legend>
                 {editor.draft.mediaId ? (
@@ -305,7 +279,7 @@ function ResourceForm({
                 />
               </fieldset>
             ) : (
-              <label key={field.key} className="text-sm font-semibold">
+              <label key={field.key} className={compact && field.key === 'isActive' ? 'use-active-option' : 'text-sm font-semibold'}>
                 {field[lang]}
                 {field.required && !editor.item ? ' *' : ''}
                 {field.type === 'boolean' ? (
@@ -365,6 +339,16 @@ function ResourceForm({
             ),
           )}
       </fieldset>
+      {kind === 'categories' && <>
+        <fieldset className="use-section-divider" disabled={saving || uploading}>
+          <legend>{lang === 'ar' ? 'تنظيم الفئة' : 'Category organization'}</legend>
+          <CategoryRelationshipPicker lang={lang} categoryId={item?.id} value={String(editor.draft.parentId ?? '')}
+            disabled={saving || uploading} onChange={parentId => setEditor({ ...editor, draft: { ...editor.draft, parentId } })} />
+        </fieldset>
+        <CategoryImageField lang={lang} item={item} draft={editor.draft} ownerId={saveError instanceof ResourceMutationUncertain ? undefined : ownerId}
+          disabled={saving || uploading} onBusy={busy => { uploadRef.current = busy; setUploading(busy); setBusy(busy); }}
+          onChange={change => setEditor({ ...editor, draft: { ...editor.draft, ...change } })} />
+      </>}
       {kind === 'services' && (
         <fieldset disabled={saving || uploading} className="border-0 p-0">
           <GalleryEditor creating={!editor.item} ownerId={saveError instanceof ResourceMutationUncertain ? undefined : ownerId}
@@ -392,6 +376,10 @@ function ResourceForm({
           />
         </fieldset>
       )}
+      {kind === 'use-case-tags' && <ProductUseCategories disabled={saving} lang={lang} selected={useCategoryIds} original={savedCategoryIds}
+        onChange={ids => setEditor({ ...editor, draft: { ...editor.draft, categoryIds: ids.join(', ') } })} />}
+      {kind === 'use-case-tags' && <LinkedProducts directory={directory} lang={lang} item={item}
+        from={resourceBase(kind) + (item ? '/' + item.id + '/edit' : '/new') + (route.params.size ? '?' + route.params.toString() : '')} />}
       <FormActions lang={lang} saving={saving} saveDisabled={uploading || saveError instanceof ResourceMutationUncertain}
         discardDisabled={uploading} onDiscard={close} />
     </form>

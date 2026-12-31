@@ -1,4 +1,5 @@
 'use client';
+import { searchHints } from '@/lib/search-hints';
 import { ClearFilters } from '@/components/ClearFilters';
 import { EditIconButton } from '@/components/EditIconButton';
 import { PageHeader } from '@/components/PageHeader';
@@ -129,12 +130,12 @@ export default function ProductList() {
             maxLength={120}
             value={filters.search}
             onChange={(event) => updateFilter('search', event.target.value)}
-            placeholder={lang === 'ar' ? 'اسم المنتج' : 'Product name'}
+            dir={lang === 'ar' ? 'rtl' : 'ltr'} placeholder={searchHints.products[lang]}
             className={inputClass}
           />
         </Field>
         {!!references?.categories.length && <Field label={lang === 'ar' ? 'الفئة' : 'Category'}>
-          <AdminSelect lang={lang}
+          <AdminSelect lang={lang} placeholder={searchHints.categories[lang]}
             className={`${inputClass} admin-filter`}
             value={filters.categoryId}
             onChange={(event) => updateFilter('categoryId', event.target.value)}
@@ -148,7 +149,7 @@ export default function ProductList() {
           </AdminSelect>
         </Field>}
         {!!references?.brands.length && <Field label={lang === 'ar' ? 'العلامة' : 'Brand'}>
-          <AdminSelect lang={lang}
+          <AdminSelect lang={lang} placeholder={searchHints.brands[lang]}
             className={`${inputClass} admin-filter`}
             value={filters.brandId}
             onChange={(event) => updateFilter('brandId', event.target.value)}

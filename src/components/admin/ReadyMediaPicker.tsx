@@ -8,9 +8,10 @@ import { ApiError } from '@/lib/api';
 import { fetchMedia, type ManagedMedia } from '@/lib/admin-media';
 import type { Language } from '@/types/api';
 import SafeImage from './SafeImage';
+import { CenteredDialog } from '@/components/CenteredDialog';
 
-export default function ReadyMediaPicker({ lang, selectedIds, selectedUrls = [], full = false, singleImageLabel, onSelect }: {
-  lang: Language; selectedIds: string[]; selectedUrls?: string[]; full?: boolean; singleImageLabel?: string; onSelect: (media: ManagedMedia) => void;
+export default function ReadyMediaPicker({ lang, selectedIds, selectedUrls = [], full = false, singleImageLabel, onUpload, onSelect }: {
+  lang: Language; selectedIds: string[]; selectedUrls?: string[]; full?: boolean; singleImageLabel?: string; onUpload?: () => void; onSelect: (media: ManagedMedia) => void;
 }) {
   const ar = lang === 'ar';
   const panelId = useId();
@@ -30,13 +31,10 @@ export default function ReadyMediaPicker({ lang, selectedIds, selectedUrls = [],
 
   const ready = result && 'data' in result ? result.data.items.filter((item) => item.status === 'READY') : [];
   function changePage(next: number) { setResult(null); setPage(next); }
-  return <div className="space-y-2">
-    <button ref={trigger} type="button" aria-expanded={open} aria-controls={open ? panelId : undefined} className="admin-action admin-action-secondary"
-      onClick={() => { setResult(null); setOpen(!open); }}>
-      {singleImageLabel ? (open ? (ar ? 'إغلاق قائمة الصور' : 'Close image list') : singleImageLabel)
-        : open ? (ar ? 'إخفاء الوسائط' : 'Hide media') : (ar ? 'اختيار من الوسائط' : 'Choose managed media')}
-    </button>
-    {open && <div id={panelId} className="space-y-2">{!result ? <p role="status">{ar ? 'جارٍ تحميل الوسائط…' : 'Loading media…'}</p>
+  const choices = <div id={panelId} className={singleImageLabel ? 'media-dialog-body space-y-2' : 'space-y-2'}>
+    {onUpload && <button type="button" className="admin-action admin-action-secondary"
+      onClick={() => { setOpen(false); onUpload(); }}>{ar ? 'رفع صورة' : 'Upload image'}</button>}
+    {!result ? <p role="status">{ar ? 'جارٍ تحميل الوسائط…' : 'Loading media…'}</p>
       : 'error' in result ? <p role="alert">{result.error instanceof ApiError && result.error.status === 403
         ? (ar ? 'لا تملك صلاحية عرض الوسائط.' : 'Access to managed media was denied.') : (ar ? 'تعذّر تحميل الوسائط.' : 'Could not load media.')}
         {result.error instanceof ApiError && result.error.requestId && <> <bdi>{result.error.requestId}</bdi></>}
@@ -63,6 +61,14 @@ export default function ReadyMediaPicker({ lang, selectedIds, selectedUrls = [],
         })}</ul> : <p>{ar ? 'لا توجد صور جاهزة في هذه الصفحة.' : 'No available images on this page.'}</p>}
         <PaginationControls page={page} totalPages={result.data.pagination.totalPages} lang={lang} onPage={changePage} />
       </>}
-    </div>}
+    </div>;
+  return <div className="space-y-2">
+    <button ref={trigger} type="button" aria-expanded={open} aria-haspopup={singleImageLabel ? 'dialog' : undefined} aria-controls={open ? panelId : undefined} className="admin-action admin-action-secondary"
+      onClick={() => { setResult(null); setOpen(!open); }}>
+      {singleImageLabel ? singleImageLabel
+        : open ? (ar ? 'إخفاء الوسائط' : 'Hide media') : (ar ? 'اختيار من الوسائط' : 'Choose managed media')}
+    </button>
+    {open && (singleImageLabel ? <CenteredDialog lang={lang} title={ar ? 'اختيار من المكتبة' : 'Choose from library'}
+      returnFocus={trigger} onClose={() => setOpen(false)}>{choices}</CenteredDialog> : choices)}
   </div>;
 }

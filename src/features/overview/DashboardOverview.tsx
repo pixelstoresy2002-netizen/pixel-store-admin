@@ -131,7 +131,9 @@ export default function DashboardOverview() {
             <Link
               prefetch={false}
               href={'/' + card.destination}
-              className="mt-3 rounded border px-3 py-2 text-sm font-bold text-[#8e4deb] focus-visible:outline-2 focus-visible:outline-offset-2"
+              className={card.destination === 'products'
+                ? 'mt-3 admin-action admin-action-primary'
+                : 'mt-3 rounded border px-3 py-2 text-sm font-bold text-[#8e4deb] focus-visible:outline-2 focus-visible:outline-offset-2'}
             >
               {card.action}
             </Link>

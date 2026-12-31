@@ -1,4 +1,5 @@
 'use client';
+import { searchHints } from '@/lib/search-hints';
 import OrderControls from '@/components/OrderControls';
 import { Trash2 } from 'lucide-react';
 import AdminSelect from '@/components/AdminSelect';
@@ -153,7 +154,7 @@ function ProductForm({
             />
           </Field>
           <Field label={lang === 'ar' ? 'الفئة *' : 'Category *'}>
-            <AdminSelect lang={lang}
+            <AdminSelect lang={lang} placeholder={searchHints.categories[lang]}
               required
               disabled={!references}
               value={draft.categoryId}
@@ -174,7 +175,7 @@ function ProductForm({
             </AdminSelect>
           </Field>
           <Field label={lang === 'ar' ? 'العلامة التجارية *' : 'Brand *'}>
-            <AdminSelect lang={lang}
+            <AdminSelect lang={lang} placeholder={searchHints.brands[lang]}
               required
               disabled={!references}
               value={draft.brandId}

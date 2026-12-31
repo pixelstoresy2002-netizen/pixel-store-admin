@@ -1,12 +1,14 @@
 'use client';
+import { searchHints } from '@/lib/search-hints';
 import { ClearFilters } from '@/components/ClearFilters';
 import { EditIconButton } from '@/components/EditIconButton';
 import { TaxonomyNavigation } from './TaxonomyNavigation';
+import { BrandCreate, BrandRow } from './BrandManagement';
 import { PageHeader } from '@/components/PageHeader';
 import AdminSelect from '@/components/AdminSelect';
 import PaginationControls from '@/components/PaginationControls';
 import Link from 'next/link';
-import { useCallback, useEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useState, useRef } from 'react';
 import { ApiError } from '@/lib/api';
 import {
   fetchResource,
@@ -63,12 +65,13 @@ function TaxonomyDetails({
   const roots = item.categoryIds.map((id: string) => parents.get(id)).filter(row => row?.parentId === null);
   const names = roots.map(row => String(row?.[ar ? 'nameAr' : 'nameEn'] || row?.nameAr || row?.nameEn));
   const loading = item.categoryIds.some((id: string) => !parents.has(id));
-  return <div className="resource-meta">
-    <p>{ar ? 'الفئات الرئيسية: ' : 'Main categories: '}{names.length ? names.slice(0,3).join(ar ? '، ' : ', ') :
-      loading ? (ar ? 'جارٍ التحميل…' : 'Loading…') : (ar ? 'لا توجد فئات رئيسية مؤكدة' : 'No confirmed main categories')}</p>
-    {names.length > 3 && <details><summary>{ar ? 'فئات رئيسية إضافية' : 'More main categories'} ({names.length-3})</summary>
-      <p>{names.slice(3).join(ar ? '، ' : ', ')}</p></details>}
-    {!loading && item.categoryIds.length > roots.length && <p>{ar ? 'علاقات مباشرة أخرى محفوظة' : 'Other direct associations retained'} ({item.categoryIds.length-roots.length})</p>}
+  const unresolved = item.categoryIds.some((id: string) => !parents.get(id));
+  return <div className="use-categories resource-meta">
+    <span>{ar ? 'الفئات المناسبة' : 'Applicable categories'}</span>
+    {names.slice(0,2).map((name,index) => <bdi className="use-category" key={roots[index]?.id}>{name}</bdi>)}
+    {names.length > 2 && <bdi className="use-category" dir="ltr">+{(names.length-2).toLocaleString(lang)}</bdi>}
+    {loading ? <span>{ar ? 'جارٍ التحميل…' : 'Loading…'}</span> : unresolved ? <span>{ar ? 'بعض الفئات غير متاحة' : 'Some categories unavailable'}</span>
+      : !names.length && <span>{ar ? 'لا توجد فئات رئيسية مرتبطة' : 'No main categories assigned'}</span>}
   </div>;
 }
 
@@ -83,10 +86,19 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
   const [list, setList] = useState<ListData | null>(null);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<unknown>(null);
+  const [brandCreated, setBrandCreated] = useState(false);
+  const linkedHintId = useId();
+  const results = useRef<HTMLParagraphElement>(null);
+  const previousControl = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    const control = previousControl.current;
+    if (control && !control.isConnected && document.activeElement === document.body) results.current?.focus();
+    previousControl.current = null;
+  }, [list]);
   const load = useCallback(
-    async (signal?: AbortSignal) => {
+    async (signal?: AbortSignal, keepRows = false) => {
       const request = ++sequence.current;
-      setLoading(true);
+      if (!keepRows) setLoading(true);
       setListError(null);
       try {
         const result = await fetchResource(kind, page, signal, { q, status, bannerKind });
@@ -96,6 +108,9 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
           sequence.current++;
           updateListUrl({ page: lastPage });
           return;
+        }
+        if (keepRows && typeof document !== 'undefined') {
+          previousControl.current = document.activeElement?.closest?.('.brand-row') ? document.activeElement : null;
         }
         setList(result);
       } catch (error) {
@@ -107,6 +122,9 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
     },
     [kind, page, q, status, bannerKind],
   );
+  const currentLoad = useRef(load);
+  useLayoutEffect(() => { currentLoad.current = load; }, [load]);
+  const refreshBrands = useCallback(() => currentLoad.current(undefined, true), []);
   useEffect(() => {
     const controller = new AbortController();
     const timer = window.setTimeout(() => void load(controller.signal), 180);
@@ -126,6 +144,7 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
   const pages = paginationState(page, Math.min(10000, list?.pagination.totalPages ?? 0));
   function change(changes: Record<string, string | number>) {
     if (updateListUrl({ page: 1, ...changes })) {
+      setBrandCreated(false);
       sequence.current++;
       setLoading(true);
     }
@@ -140,6 +159,7 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
             {kind === 'use-case-tags' ? (lang === 'ar' ? 'بحث في استخدامات المنتجات' : 'Search product uses') : (lang === 'ar' ? 'بحث' : 'Search')}
             <input
               maxLength={120}
+              dir={lang === 'ar' ? 'rtl' : 'ltr'} placeholder={searchHints[kind][lang]}
               value={q}
               onChange={(event) => change({ q: event.target.value })}
               className="mt-1 block rounded border p-2 font-normal"
@@ -184,10 +204,12 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
         )}
         <ClearFilters lang={lang} active={Boolean(q || status || bannerKind)}
           onClear={() => change(kind === 'banners' ? { status: '', kind: '' } : { q: '', status: '' })} />
+        {kind === 'brands' ? <BrandCreate lang={lang} refresh={refreshBrands} onCreated={() => setBrandCreated(true)} /> :
         <Link prefetch={false} href={route.link('new')} className="admin-action admin-action-primary">
           {t.create} {resourceNames[kind][lang]}
-        </Link>
+        </Link>}
       </div>
+      {kind === 'brands' && brandCreated && <p role="status">{lang === 'ar' ? 'تمت إضافة العلامة التجارية.' : 'Brand added.'}</p>}
       {loading ? (
         <p role="status">{t.loading}</p>
       ) : listError ? (
@@ -204,16 +226,18 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
         list && (
           <>
             {kind === 'offers' && list.items.length > 0 && <ReferenceStatus directory={directory} lang={lang} />}
-            <p role="status" className="resource-results">{lang === 'ar' ? 'عدد النتائج' : 'Results'}: {list.pagination.total.toLocaleString(lang)}</p>
+            <p ref={results} tabIndex={kind === 'brands' ? -1 : undefined} role="status" className="resource-results">{lang === 'ar' ? 'عدد النتائج' : 'Results'}: {list.pagination.total.toLocaleString(lang)}</p>
+            {kind === 'brands' && list.items.some(item => item.isActive && linkedCount(item)) && <p className="resource-meta" id={linkedHintId}>
+              {lang === 'ar' ? 'يمكن تعطيل العلامة التجارية بعد فك ارتباطها بكل المنتجات.' : 'A brand can be deactivated once all products are unlinked.'}
+            </p>}
             {list.items.length ? (
-              <ul className="resource-list">
+              kind === 'brands' ? <ul className="brand-list">{list.items.map(item =>
+                <BrandRow key={item.id} item={item} lang={lang} refresh={refreshBrands} linkedHintId={linkedHintId} />)}</ul> : <ul className="resource-list">
                 {list.items.map((item) => {
                   const name =
-                    (kind === 'brands'
-                      ? item.name
-                      : kind === 'offers' || kind === 'banners'
+                    (kind === 'offers' || kind === 'banners'
                         ? item[lang === 'ar' ? 'titleAr' : 'titleEn']
-                        : item[lang === 'ar' ? 'nameAr' : 'nameEn']) || item.nameAr || item.nameEn || item.titleAr || item.titleEn || item.slug || (lang === 'ar' ? 'الاسم غير متاح' : 'Name unavailable');
+                        : item[lang === 'ar' ? 'nameAr' : 'nameEn']) || item.nameAr || item.nameEn || item.titleAr || item.titleEn || (kind !== 'categories' && item.slug) || (lang === 'ar' ? 'الاسم غير متاح' : 'Name unavailable');
                   const product = kind === 'offers' && directory.result && directory.result !== 'error'
                     ? directory.result.products.find(product => product.id === item.productId) : undefined;
                   const linkedName = product ? productLabel(product, lang) : '';
@@ -221,8 +245,13 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
                   return (
                     <li
                       key={item.id}
-                      className="management-card resource-card"
+                      className={kind === 'use-case-tags' ? 'management-card resource-card use-card' : kind === 'categories' ? 'management-card resource-card category-card' : 'management-card resource-card'}
                     >
+                      {(kind === 'use-case-tags' || kind === 'categories') && (
+                        <Link prefetch={false} href={route.link(item.id + '/edit')} className="resource-card-link"
+                          title={kind === 'categories' ? `${t.edit} ${resourceNames[kind][lang]} — ${name}` : undefined}
+                          aria-label={`${t.edit} ${resourceNames[kind][lang]} — ${name}`} />
+                      )}
                       {kind === 'banners' && (
                         <div className="resource-thumbnail">
                           <SafeImage
@@ -285,8 +314,8 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
                           </div>
                         )}
                       </div>
-                      <EditIconButton href={route.link(item.id + '/edit')}
-                        label={[`${t.edit} ${resourceNames[kind][lang]} — ${name}`, linkedName].filter(Boolean).join(' — ')} />
+                      {kind !== 'use-case-tags' && kind !== 'categories' && <EditIconButton href={route.link(item.id + '/edit')}
+                        label={[`${t.edit} ${resourceNames[kind][lang]} — ${name}`, linkedName].filter(Boolean).join(' — ')} />}
                     </li>
                   );
                 })}

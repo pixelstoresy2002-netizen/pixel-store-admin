@@ -28,7 +28,16 @@ test('offer editor preserves unchanged scheduling instants, fractional seconds a
 test('shared interaction feedback covers enabled controls, keyboard focus and reduced motion', () => {
   const styles = readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
   assert.match(styles,/@media \(hover: hover\) and \(pointer: fine\)/);
-  assert.match(styles,/button:enabled, select:enabled, summary, a\[href\].*aria-disabled.*:hover/);
+  assert.match(styles,/button:enabled:not\(\.admin-action\), select:enabled, summary.*aria-disabled.*:hover/);
   assert.match(styles,/:focus-visible\s*\{\s*outline:/);
+  assert.match(styles,/a\[href\]:not\(\.admin-action,\.edit-icon,\.resource-card-link,nav a\)\):hover\s*\{[^}]*text-decoration: underline/);
   assert.match(styles,/@media \(prefers-reduced-motion: reduce\)[^}]*transition: none/);
+});
+
+test('primary actions share pressed and disabled states and resource editor links focus the whole card', () => {
+  const css = readFileSync(new URL('../app/globals.css',import.meta.url),'utf8');
+  assert.match(css,/\.resource-card-link \{[^}]*position: absolute; inset: 0;[^}]*border-radius: var\(--card-radius\)/);
+  assert.match(css,/\.admin-action-primary:is\(a\[href\], button:enabled\):active/);
+  assert.match(css,/\.admin-action-primary:disabled \{[^}]*opacity:/);
+  assert.doesNotMatch(css,/\.view-products\b/);
 });

@@ -38,7 +38,7 @@ export function RecordLoader<T>({
             ? 'تعذّر تحميل السجل.'
             : 'Could not load record.'}{' '}
         {error instanceof ApiError && <bdi>{error.requestId}</bdi>}{' '}
-        <button
+        <button type="button"
           className="underline"
           onClick={() => {
             setState(undefined);

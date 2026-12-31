@@ -1,4 +1,5 @@
 'use client';
+import { searchHints } from '@/lib/search-hints';
 import { ClearFilters } from '@/components/ClearFilters';
 import { PageHeader } from '@/components/PageHeader';
 import AdminSelect from '@/components/AdminSelect';
@@ -91,7 +92,7 @@ export default function RequestList() {
             type="search"
             ref={searchRef}
             maxLength={120}
-            placeholder={lang === 'ar' ? 'اسم العميل أو الهاتف أو المنتج أو SKU' : 'Customer name, phone, product name or SKU'}
+            dir={lang === 'ar' ? 'rtl' : 'ltr'} placeholder={searchHints.requests[lang]}
             value={search}
             onChange={(event) => change({ q: event.target.value })}
             className="w-full"

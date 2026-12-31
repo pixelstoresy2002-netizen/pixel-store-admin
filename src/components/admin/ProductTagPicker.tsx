@@ -1,4 +1,5 @@
 'use client';
+import { searchHints } from '@/lib/search-hints';
 
 import { useEffect, useId, useState } from 'react';
 import PaginationControls from '@/components/PaginationControls';
@@ -70,7 +71,7 @@ function UseChoices({ lang, categoryId, categories, initialTags, creating, value
       </ul>}
       {categoryId && <>
         {(response?.data?.searchable || query) && <label htmlFor={searchId} className="block w-full max-w-80 text-sm">{ar ? 'بحث في الاستخدامات المناسبة' : 'Search suitable uses'}
-          <input id={searchId} type="search" dir="auto" maxLength={120} value={query} className="mt-1 block w-full rounded border p-2"
+          <input id={searchId} placeholder={searchHints['use-case-tags'][lang]} type="search" dir={lang === 'ar' ? 'rtl' : 'ltr'} maxLength={120} value={query} className="mt-1 block w-full rounded border p-2"
             onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }}
             onChange={event => { setQuery(event.target.value); setPage(1); }} />
         </label>}
