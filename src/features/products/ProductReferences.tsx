@@ -115,7 +115,7 @@ export function LinkedProducts({ item, directory, lang, from }: {
       {!item && <p id={hintId} className="resource-meta">{ar ? 'يمكنك عرض المنتجات بعد حفظ الاستخدام.' : 'Save this product use to view its linked products.'}</p>}
     </div>
     <button ref={trigger} type="button" disabled={!item} aria-haspopup={item ? 'dialog' : undefined}
-      aria-describedby={item ? undefined : hintId} className="admin-action admin-action-primary"
+      aria-describedby={item ? undefined : hintId} className="admin-action admin-action-soft"
       onClick={item ? () => { setQuery(''); setExpanded(true); if (count !== 0) directory.loadMore(); } : undefined}>
       {ar ? 'عرض المنتجات' : 'View products'}
     </button>

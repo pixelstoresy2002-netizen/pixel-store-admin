@@ -3,12 +3,13 @@ import { searchHints } from '@/lib/search-hints';
 import { ClearFilters } from '@/components/ClearFilters';
 import { EditIconButton } from '@/components/EditIconButton';
 import { TaxonomyNavigation } from './TaxonomyNavigation';
+import { CategoryStatus } from './TaxonomyStatus';
 import { BrandCreate, BrandRow } from './BrandManagement';
 import { PageHeader } from '@/components/PageHeader';
 import AdminSelect from '@/components/AdminSelect';
 import PaginationControls from '@/components/PaginationControls';
 import Link from 'next/link';
-import { useCallback, useEffect, useId, useLayoutEffect, useState, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState, useRef } from 'react';
 import { ApiError } from '@/lib/api';
 import {
   fetchResource,
@@ -56,7 +57,7 @@ function TaxonomyDetails({
     kind === 'categories' && item.parentId ? rows.find((row) => row.id === item.parentId) ?? parents.get(String(item.parentId)) : undefined;
   if (kind === 'categories') return <p className="resource-meta">
     {item.parentId === null ? (ar ? 'فئة رئيسية' : 'Main category') : <>
-      {ar ? 'ضمن: ' : 'Under: '}<bdi>{String(parent?.[ar ? 'nameAr' : 'nameEn'] || parent?.nameAr || parent?.nameEn ||
+      {ar ? 'فئة فرعية ضمن: ' : 'Subcategory under: '}<bdi>{String(parent?.[ar ? 'nameAr' : 'nameEn'] || parent?.nameAr || parent?.nameEn ||
         (parents.has(String(item.parentId)) ? (ar ? 'فئة غير متاحة' : 'Category unavailable') : (ar ? 'جارٍ تحميل اسم الفئة…' : 'Loading category name…')))}</bdi>
       {parent?.isActive === false && (ar ? ' (غير فعّالة)' : ' (Inactive)')}
     </>}
@@ -87,7 +88,6 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<unknown>(null);
   const [brandCreated, setBrandCreated] = useState(false);
-  const linkedHintId = useId();
   const results = useRef<HTMLParagraphElement>(null);
   const previousControl = useRef<Element | null>(null);
   useLayoutEffect(() => {
@@ -110,7 +110,7 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
           return;
         }
         if (keepRows && typeof document !== 'undefined') {
-          previousControl.current = document.activeElement?.closest?.('.brand-row') ? document.activeElement : null;
+          previousControl.current = document.activeElement?.closest?.('.brand-row,.category-card') ? document.activeElement : null;
         }
         setList(result);
       } catch (error) {
@@ -124,7 +124,7 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
   );
   const currentLoad = useRef(load);
   useLayoutEffect(() => { currentLoad.current = load; }, [load]);
-  const refreshBrands = useCallback(() => currentLoad.current(undefined, true), []);
+  const refreshTaxonomy = useCallback(() => currentLoad.current(undefined, true), []);
   useEffect(() => {
     const controller = new AbortController();
     const timer = window.setTimeout(() => void load(controller.signal), 180);
@@ -137,6 +137,8 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
   const parents = useCategoryNames(kind === 'categories' && list ? list.items.flatMap(row =>
     typeof row.parentId === 'string' && !list.items.some(parent => parent.id === row.parentId) ? [row.parentId] : []) :
     kind === 'use-case-tags' && list ? list.items.flatMap(row => Array.isArray(row.categoryIds) ? row.categoryIds : []) : []);
+  const knownCategories = new Map(parents);
+  if (kind === 'categories') for (const row of list?.items ?? []) knownCategories.set(row.id, row);
   const query = route.params.toString();
   const from = resourceBase(kind) + (query ? '?' + query : '');
   const t = resourceCopy(lang);
@@ -204,7 +206,7 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
         )}
         <ClearFilters lang={lang} active={Boolean(q || status || bannerKind)}
           onClear={() => change(kind === 'banners' ? { status: '', kind: '' } : { q: '', status: '' })} />
-        {kind === 'brands' ? <BrandCreate lang={lang} refresh={refreshBrands} onCreated={() => setBrandCreated(true)} /> :
+        {kind === 'brands' ? <BrandCreate lang={lang} refresh={refreshTaxonomy} onCreated={() => setBrandCreated(true)} /> :
         <Link prefetch={false} href={route.link('new')} className="admin-action admin-action-primary">
           {t.create} {resourceNames[kind][lang]}
         </Link>}
@@ -226,13 +228,10 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
         list && (
           <>
             {kind === 'offers' && list.items.length > 0 && <ReferenceStatus directory={directory} lang={lang} />}
-            <p ref={results} tabIndex={kind === 'brands' ? -1 : undefined} role="status" className="resource-results">{lang === 'ar' ? 'عدد النتائج' : 'Results'}: {list.pagination.total.toLocaleString(lang)}</p>
-            {kind === 'brands' && list.items.some(item => item.isActive && linkedCount(item)) && <p className="resource-meta" id={linkedHintId}>
-              {lang === 'ar' ? 'يمكن تعطيل العلامة التجارية بعد فك ارتباطها بكل المنتجات.' : 'A brand can be deactivated once all products are unlinked.'}
-            </p>}
+            <p ref={results} tabIndex={kind === 'brands' || kind === 'categories' ? -1 : undefined} role="status" className="resource-results">{lang === 'ar' ? 'عدد النتائج' : 'Results'}: {list.pagination.total.toLocaleString(lang)}</p>
             {list.items.length ? (
               kind === 'brands' ? <ul className="brand-list">{list.items.map(item =>
-                <BrandRow key={item.id} item={item} lang={lang} refresh={refreshBrands} linkedHintId={linkedHintId} />)}</ul> : <ul className="resource-list">
+                <BrandRow key={item.id} item={item} lang={lang} refresh={refreshTaxonomy} />)}</ul> : <ul className="resource-list">
                 {list.items.map((item) => {
                   const name =
                     (kind === 'offers' || kind === 'banners'
@@ -265,9 +264,9 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
                       <div className="resource-content">
                         <div className="resource-identity">
                           <p className="font-bold" dir="auto">{String(name)}</p>
-                          <p className="resource-status">
+                          {kind !== 'categories' && <p className="resource-status">
                             {kind === 'offers' ? offerStates[String(item.state)][lang] : isActive ? t.active : t.inactive}
-                          </p>
+                          </p>}
                         </div>
                         {kind === 'banners' && (
                           <p className="text-xs text-slate-600">
@@ -314,6 +313,7 @@ export default function ResourceList({ kind }: { kind: ResourceKind }) {
                           </div>
                         )}
                       </div>
+                      {kind === 'categories' && <CategoryStatus lang={lang} name={String(name)} item={item} known={knownCategories} refresh={refreshTaxonomy} />}
                       {kind !== 'use-case-tags' && kind !== 'categories' && <EditIconButton href={route.link(item.id + '/edit')}
                         label={[`${t.edit} ${resourceNames[kind][lang]} — ${name}`, linkedName].filter(Boolean).join(' — ')} />}
                     </li>

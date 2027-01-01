@@ -40,6 +40,9 @@ const { default: Settings } = await import('../features/settings/Settings.tsx');
 const { default: Overview } = await import('../features/overview/DashboardOverview.tsx');
 const { default: MediaUpload } = await import('../features/media/MediaUpload.tsx');
 const { default: MediaList } = await import('../features/media/MediaList.tsx');
+const { default: AdminSelect, selectOptions: readOptions } = await import('../components/AdminSelect.tsx');
+const optionsOf = control => readOptions(control.props.children);
+const formOptions = root => root.findAllByType(AdminSelect).flatMap(optionsOf);
 const noop = () => {};
 
 // The harness supplies only navigation and the already-authenticated shell context.
@@ -334,7 +337,7 @@ test('save refresh uses current filters, sorting and page and ignores older resp
   const search = renderer.root.findAllByType('input').find((node) => node.props.placeholder === 'Search for a product…');
   await act(async () => { search.props.onChange({ target: { value: 'pixel' } }); });
   await act(async () => { await wait(); });
-  const sort = renderer.root.findAllByType('select').find((node) => node.props.value === 'updatedAt');
+  const sort = renderer.root.findAllByType(AdminSelect).find((node) => node.props.value === 'updatedAt');
   await act(async () => { sort.props.onChange({ target: { value: 'name' } }); });
   await act(async () => { await wait(); });
   const next = renderer.root.findAllByType('button').find((node) => node.props['aria-label'] === 'Next page');
@@ -399,7 +402,7 @@ test('request controls identify their card and associate a save error with the d
     const card = renderer.root.findByType('article');
   const notes = card.findByType('textarea');
   assert.equal(notes.props['aria-label'], 'Internal notes — Product (Ada)');
-  assert.equal(card.findByType('select').props['aria-label'], 'Status — Product (Ada)');
+  assert.equal(card.findByType(AdminSelect).props['aria-label'], 'Status — Product (Ada)');
   await act(async () => { notes.props.onChange({ target: { value: 'Draft note' } }); });
   await act(async () => { button(card, 'Save changes').props.onClick(); await wait(10); });
   assert.equal(writes, 0);
@@ -516,7 +519,7 @@ test('taxonomy editors have one localized heading, saved record context and a fi
           assert.equal(form.findAllByType('details').length,0);
           assert.equal(form.findAllByProps({type:'search'}).length,0);
           const viewProducts=button(form,'عرض المنتجات');
-          assert.equal(viewProducts.props.className,'admin-action admin-action-primary');
+          assert.equal(viewProducts.props.className,'admin-action admin-action-soft');
           assert.equal(viewProducts.props.disabled,!id);
           if (!id) {
             assert.equal(viewProducts.props.onClick,undefined);
@@ -568,7 +571,7 @@ test('empty product reference filters disappear while meaningful status options 
     pagination: { page: 1, limit: 7, total: 0, totalPages: 0 } } }));
   const view = await mount();
   try {
-    const options = view.root.findAllByType('option').map(node => node.children.join(''));
+    const options = formOptions(view.root).map(option => option.text);
     assert.ok(!options.includes('All categories') && !options.includes('All brands'));
     assert.ok(options.includes('Visible') && options.includes('Hidden'));
     assert.equal(button(view.root, 'Clear filters'), undefined);
@@ -827,7 +830,7 @@ test('request filters use protected server reads, keep list context and clear on
     assert.equal(back.props.href,initial);
     await act(async()=>back.props.onClick());
     await settle();
-    assert.equal(view.root.findByType('select').props.value,'CANCELLED');
+    assert.equal(view.root.findByType(AdminSelect).props.value,'CANCELLED');
     await act(async()=>view.root.findByProps({type:'search'}).props.onChange({target:{value:'another'}}));
     await settle();
     assert.deepEqual(reads.at(-1),{page:'1',limit:'7',status:'CANCELLED',q:'another'});
@@ -837,7 +840,7 @@ test('request filters use protected server reads, keep list context and clear on
     assert.equal(window.location.search,'?view=inbox');
     assert.equal(button(view.root,'Clear filters'),undefined);
     await act(async()=>view.update(element(Screen,{lang:'ar'})));
-    await act(async()=>view.root.findByType('select').props.onChange({target:{value:'NEW'}}));
+    await act(async()=>view.root.findByType(AdminSelect).props.onChange({target:{value:'NEW'}}));
     assert.equal(view.root.findByProps({type:'search'}).props.placeholder,'ابحث في الطلبات…');
     await settle();
     assert.deepEqual(reads.at(-1),{page:'1',limit:'7',status:'NEW'});
@@ -1032,12 +1035,12 @@ test('product filters include inactive taxonomy while the editor permits only ac
   const refs = { categories: [...references.categories, inactive], brands: [...references.brands, inactive] };
   context.mock.method(globalThis, 'fetch', async () => response({ data: { items: [product], references: refs, pagination: { total: 1, totalPages: 1, page: 1, limit: 20 } } }));
   const renderer = await mount();
-  assert.equal(renderer.root.findAllByType('option').filter((option) => option.props.value === 'archived' && !option.props.disabled).length, 2);
+  assert.equal(formOptions(renderer.root).filter(option => option.value === 'archived' && !option.disabled).length, 2);
   await act(async () => { button(renderer.root, 'Edit').props.onClick(); });
   const form = renderer.root.findByType('form');
-  const archived = form.findAllByType('option').filter((option) => option.props.value === 'archived');
+  const archived = formOptions(form).filter(option => option.value === 'archived');
   assert.equal(archived.length, 2);
-  assert.ok(archived.every((option) => option.props.disabled));
+  assert.ok(archived.every(option => option.disabled));
   assert.equal(form.findAllByType('h3').filter((heading) => heading.children.includes('Merchandising')).length, 0);
   await act(async () => renderer.unmount());
 });
@@ -1154,8 +1157,8 @@ test('category editor excludes self and direct children, and preserves the draft
   await act(async () => { renderer = TestRenderer.create(React.createElement(AdminResourceManager, { lang: 'en', initialKind: 'categories', onEditingChange() {} })); });
   await act(async () => { await wait(); });
   await act(async () => { renderer.root.findAllByType('a').find(link => link.props['aria-label'] === 'Edit category — Devices').props.onClick(); });
-  const picker = () => renderer.root.findByType('select');
-  assert.deepEqual(picker().findAllByType('option').map(node => node.children.join('')), ['Main category','Equipment']);
+  const picker = () => renderer.root.findByType(AdminSelect);
+  assert.deepEqual(optionsOf(picker()).map(option => option.text), ['Main category','Equipment']);
   assert.equal(picker().props.value,'');
   await act(async () => picker().props.onChange({target:{value:other.id}}));
   assert.equal(picker().props.value,other.id);
@@ -1445,7 +1448,7 @@ test('banner limit explains inactive records and preserves the draft and existin
   try {
     await act(async () => { await wait(); });
     await act(async () => button(renderer.root, 'تعديل بانر — بانر').props.onClick());
-    const select = renderer.root.findByType('form').findAllByType('select').find((node) => node.props.value === 'HERO');
+    const select = renderer.root.findByType('form').findAllByType(AdminSelect).find((node) => node.props.value === 'HERO');
     await act(async () => select.props.onChange({ target: { value: 'PROMO' } }));
     await act(async () => { await renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
     assert.match(renderer.root.findByProps({ role: 'alert' }).children[0], /غير الفعّالة/);
@@ -1475,7 +1478,7 @@ test('service filter changes take precedence over a pending post-save refresh', 
     await act(async () => active.props.onChange({ target: { checked: false } }));
     await act(async () => { void renderer.root.findByType('form').props.onSubmit({ preventDefault() {} }); });
     await act(async () => { await wait(); });
-    await act(async () => renderer.root.findByType('select').props.onChange({ target: { value: 'false' } }));
+    await act(async () => renderer.root.findByType(AdminSelect).props.onChange({ target: { value: 'false' } }));
     await act(async () => { await wait(); });
     await act(async () => { old.resolve(list([item])); });
     assert.deepEqual(queries, [null, null, null, 'false']);
@@ -1745,7 +1748,8 @@ test('product-use summary shows at most two real roots, the overflow and only th
       assert.equal(edit.props.className,'resource-card-link');
       const trigger=button(card,lang==='ar'?'عرض المنتجات':'View products');
       const add=view.root.findAllByType('a').find(node=>node.props.href==='/taxonomy/use-case-tags/new');
-      assert.equal(trigger.props.className,add.props.className);
+      assert.equal(trigger.props.className,'admin-action admin-action-soft');
+      assert.equal(add.props.className,'admin-action admin-action-primary');
       assert.equal(trigger.props.disabled,false);
       assert.equal(trigger.props['aria-haspopup'],'dialog');
       assert.equal(edit.props.href,'/taxonomy/use-case-tags/'+row.id+'/edit');
@@ -1842,8 +1846,8 @@ test('creating an offer serializes the selected product ID and Syria-local input
     await act(async()=>{view=TestRenderer.create(element(Screen,{lang:'en'}));});
     await act(async()=>{await wait(30);});
     const form=view.root.findByType('form');
-    const select=form.findAllByType('select').find(node=>node.findAllByType('option').some(opt=>opt.props.value===product.id));
-    assert.equal(select.findByProps({value:product.id}).children[0], 'Product');
+    const select=form.findAllByType(AdminSelect).find(node=>optionsOf(node).some(opt=>opt.value===product.id));
+    assert.equal(optionsOf(select).find(opt=>opt.value===product.id).text, 'Product');
     await act(async()=>select.props.onChange({target:{value:product.id}}));
     for(const [label,value] of [['Arabic title','عرض'],['English title','Offer'],['Offer price in USD cents','100'],
       ['Starts at','2027-01-10T03:15'],['Ends at','2027-01-10T04:00']]) {
@@ -1951,10 +1955,10 @@ test('inline gallery holds the form during upload, suppresses double selection a
     const select=()=>input.props.onChange({currentTarget:{files:[file],value:''}});
     await act(async()=>{select();select();await wait(30);});
     const form=renderer.root.findByType('form');
-    const selectors=()=>form.findAllByType('select').filter(node=>node.props.id?.includes('-option-image-'));
+    const selectors=()=>form.findAllByType(AdminSelect).filter(node=>node.props.id?.includes('-option-image-'));
     assert.equal(selectors().length,2);
     assert.ok(form.findByProps({alt:'qa.png'}).props.src.startsWith('blob:'));
-    assert.equal(selectors()[0].findAllByType('option').length,1);
+    assert.equal(optionsOf(selectors()[0]).length,1);
     assert.equal(form.findByType('fieldset').props.disabled,true);
     await act(async()=>form.props.onSubmit({preventDefault(){}}));
     assert.deepEqual(writes,['/api/admin/media']);
@@ -1965,7 +1969,7 @@ test('inline gallery holds the form during upload, suppresses double selection a
     const remove=gallery.findByProps({'aria-label':'Remove image 1'});
     assert.equal(remove.props.type,'button');
     assert.equal(remove.props.title,'Remove image 1');
-    const keys = selectors().map(select=>select.findAllByType('option')[1].props.value);
+    const keys = selectors().map(select=>optionsOf(select)[1].value);
     assert.equal(keys[0],keys[1]);
     assert.notEqual(keys[0],id);
     await act(async()=>selectors()[0].props.onChange({target:{value:keys[0]}}));
@@ -2021,7 +2025,7 @@ test('offer product picker keeps an off-page selection and requests only the fil
     await act(async()=>{view=TestRenderer.create(element(Harness));});
     await act(async()=>{await wait(20);});
     assert.equal(queries.length,1);
-    await act(async()=>view.root.findByType('select').props.onChange({target:{value:product.id}}));
+    await act(async()=>view.root.findByType(AdminSelect).props.onChange({target:{value:product.id}}));
     await act(async()=>view.root.findByProps({'aria-label':'Next page'}).props.onClick());
     await act(async()=>{await wait(20);});
     assert.equal(selected,product.id);
@@ -2098,7 +2102,7 @@ test('equal customer message and internal note remain independent when changing 
     await act(async () => { view=TestRenderer.create(element(Screen,{lang:'en'})); });
     const card=view.root.findByType('article');
     const notes=card.findByType('textarea');
-    const status=card.findByType('select');
+    const status=card.findByType(AdminSelect);
     const message=card.findByProps({className:'customer-message'}).findByType('p');
     assert.equal(message.children.join(''), original);
     assert.equal(notes.props.value, original);
@@ -2171,11 +2175,11 @@ test('category cards preserve server order, localized parent relationships and a
     assert.equal(links[0].props.className,'resource-card-link');
     assert.equal(cards()[0].findAllByType('svg').length,0);
     const metadata=()=>cards().map(card=>JSON.stringify(card.findByProps({className:'resource-meta'}).children.map(node=>typeof node==='string'?node:node.children.join(''))));
-    assert.match(metadata()[0],/Under: .*Devices.*Inactive/);
+    assert.match(metadata()[0],/Subcategory under: .*Devices.*Inactive/);
     assert.match(metadata()[1],/Main category/);
-    assert.match(metadata()[2],/Under: .*Category unavailable/);
+    assert.match(metadata()[2],/Subcategory under: .*Category unavailable/);
     await act(async()=>view.update(element(Screen,{lang:'ar'})));
-    assert.match(metadata()[0],/ضمن: .*أجهزة.*غير فعّالة/);
+    assert.match(metadata()[0],/فئة فرعية ضمن: .*أجهزة.*غير فعّالة/);
     assert.match(metadata()[1],/فئة رئيسية/);
     assert.doesNotMatch(JSON.stringify(view.toJSON()),/981|241|الترتيب/);
     const {resourceDraft,resourcePayload}=await import('./admin-resources.ts');
@@ -2317,7 +2321,10 @@ test('brand switch keeps the saved state on rejection and blocks linked brands a
   assert.equal(toggle().props['aria-checked'],false);
   assert.deepEqual(f.writes[1].payload,{id:product.id,expectedUpdatedAt:product.updatedAt,isActive:false});
   await f.click('Activate Pixel');
-  assert.equal(toggle().props.disabled,true);
+  assert.equal(toggle().props['aria-disabled'],true);
+  await f.click('Deactivate Pixel');
+  assert.equal(f.writes.length,3);
+  assert.equal(f.view.root.findByProps({role:'tooltip'}).props.className,'taxonomy-status-hint');
   assert.ok(f.view.root.findByProps({id:toggle().props['aria-describedby']}));
 });
 
@@ -2442,8 +2449,8 @@ test('category edit resolves an omitted image by public category ID and preserve
     let view;
     try {
       await act(async()=>{view=TestRenderer.create(element(Screen,{lang:'en'}));});
-      assert.equal(view.root.findByType('select').props.value,item.parentId);
-      assert.ok(view.root.findByProps({value:item.parentId,disabled:true}));
+      assert.equal(view.root.findByType(AdminSelect).props.value,item.parentId);
+      assert.ok(optionsOf(view.root.findByType(AdminSelect)).some(option=>option.value===item.parentId && option.disabled));
       if(publicRecord) {
         assert.equal(view.root.findByType('img').props.src,imageUrl);
         await act(async()=>button(view.root,'Remove image').props.onClick());
@@ -2480,14 +2487,14 @@ test('parent search covers later backend pages and excludes descendants whose in
   try {
     await act(async()=>{view=TestRenderer.create(element(Screen,{lang:'en'}));});
     assert.ok(calls.includes(2));
-    const control=view.root.findByType('select');
+    const control=view.root.findByType(AdminSelect);
     const opts=selectOptions(control.props.children);
     assert.deepEqual(opts.map(o=>o.text),['Main category','Later root']);
     assert.equal(matchingSelectOptions(opts,'LATER')[0].value,other.id);
     await act(async()=>control.props.onChange({target:{value:other.id}}));
     await act(async()=>view.update(element(Screen,{lang:'ar'})));
-    assert.equal(view.root.findByType('select').props.value,other.id);
-    assert.equal(selectOptions(view.root.findByType('select').props.children)[1].text,'فئة أخرى');
+    assert.equal(view.root.findByType(AdminSelect).props.value,other.id);
+    assert.equal(selectOptions(view.root.findByType(AdminSelect).props.children)[1].text,'فئة أخرى');
   } finally {if(view)await act(async()=>view.unmount());}
 });
 
@@ -2508,4 +2515,112 @@ test('creating a category without a photo and clearing an existing parent never 
   assert.ok(writes[0].body.slug);
   assert.equal('mediaId' in writes[0].body,false);
   assert.deepEqual(writes[1].body,{id:item.id,expectedUpdatedAt:item.updatedAt,parentId:null});
+});
+
+test('category switch confirms a status-only versioned PATCH once, then reloads the current filtered page', async context => {
+  const gate = deferred();
+  const path = '/taxonomy/categories?q=Leaf&page=2';
+  const item = {id:product.id, slug:'leaf', nameAr:'فرع', nameEn:'Leaf', parentId:null,
+    isActive:true, sortOrder:2, _count:{products:0,children:0}, createdAt:product.updatedAt, updatedAt:product.updatedAt};
+  const writes = [], reads = [];
+  let conflict = true;
+  context.mock.method(globalThis,'fetch',async (url,init) => {
+    const {pathname,searchParams} = new URL(url);
+    if (pathname === '/api/version') return version();
+    assert.equal(pathname,'/api/admin/taxonomy/categories');
+    if (init.method) {
+      assert.equal(init.method,'PATCH');
+      writes.push(JSON.parse(init.body));
+      if (conflict) {
+        conflict = false;
+        item.updatedAt = '2026-12-30T01:00:00Z';
+        return response({error:{code:'TAXONOMY_CONFLICT',message:'Conflict'}},409);
+      }
+      await gate.promise;
+      item.isActive = false;
+      return response({data:{item}});
+    }
+    reads.push(Object.fromEntries(searchParams));
+    return response({data:{kind:'categories',items:[{...item}],pagination:{page:2,total:8,limit:7,totalPages:2}}});
+  });
+  const Screen = routed(path,()=>element(ResourceList,{kind:'categories'}));
+  let view;
+  await act(async()=>{view = TestRenderer.create(element(Screen,{lang:'en'}));});
+  context.after(async()=>{await act(async()=>view.unmount());});
+  await act(async()=>{await wait();});
+  const click = label => act(async()=>button(view.root,label).props.onClick());
+  const toggle = () => view.root.findByProps({role:'switch'});
+  assert.equal(view.root.findByProps({className:'resource-card-link'}).findAllByType('button').length,0);
+  await click('Deactivate Leaf');
+  await click('Cancel');
+  assert.equal(writes.length,0);
+  await click('Deactivate Leaf');
+  await click('Deactivate');
+  assert.equal(toggle().props.disabled,true);
+  assert.equal(toggle().props['aria-checked'],true);
+  await click('Discard changes and reload list');
+  await click('Deactivate Leaf');
+  const confirm = button(view.root.findByType('dialog'),'Deactivate');
+  await act(async()=>{void confirm.props.onClick(); void confirm.props.onClick();});
+  assert.equal(toggle().props['aria-checked'],true);
+  assert.equal(confirm.props.disabled,true);
+  assert.deepEqual(writes,[product.updatedAt,item.updatedAt].map(expectedUpdatedAt=>({id:item.id,expectedUpdatedAt,isActive:false})));
+  await act(async()=>gate.resolve());
+  assert.equal(toggle().props['aria-checked'],false);
+  assert.equal(window.location.pathname + window.location.search,path);
+  assert.deepEqual(reads, Array.from({length:3},()=>({page:'2',limit:'7',q:'Leaf'})));
+});
+
+test('known category dependencies explain blocked transitions without opening a confirmation or issuing a write', async context => {
+  const {CategoryStatus} = await import('../features/resources/TaxonomyStatus.tsx');
+  const fetch = context.mock.method(globalThis,'fetch',()=>{throw Error('unexpected request');});
+  const known = new Map([['parent',{id:'parent',isActive:false,parentId:null}]]);
+  for (const [active,counts,parentId,reason] of [
+    [true,{products:1,children:0},null,/linked products/],
+    [true,{products:0,children:2},null,/child categories/],
+    [false,{products:0,children:0},'parent',/parent categories/],
+  ]) {
+    let view;
+    try {
+      await act(async()=>{view = TestRenderer.create(element(CategoryStatus,{lang:'en',name:'Leaf',known,refresh:noop,
+        item:{id:'leaf',isActive:active,parentId,_count:counts}}));});
+      const toggle = view.root.findByProps({role:'switch'});
+      assert.equal(toggle.props['aria-disabled'],true);
+      await act(async()=>toggle.props.onClick());
+      const hint = view.root.findByProps({id:toggle.props['aria-describedby']});
+      assert.match(hint.children.join(''),reason);
+      assert.equal(hint.props.className,'taxonomy-status-hint');
+      assert.equal(view.root.findAllByType('dialog').length,0);
+    } finally { if (view) await act(async()=>view.unmount()); }
+  }
+  assert.equal(fetch.mock.callCount(),0);
+});
+
+test('server-rendered ordinary pickers show the selected label and never open a native menu before hydration', async () => {
+  const {renderToStaticMarkup} = await import('react-dom/server');
+  for (const [lang,dir] of [['ar','rtl'],['en','ltr']]) {
+    const markup = renderToStaticMarkup(element(AdminSelect,{lang,value:'a','aria-label':'Parent',onChange:noop},
+      element('option',{value:'a'},'Parent A')));
+    assert.doesNotMatch(markup,/<select\b/);
+    assert.match(markup,/class="admin-select-trigger"/);
+    assert.ok(markup.includes('dir="'+dir+'"'));
+    assert.match(markup,/aria-busy="true"/);
+    assert.match(markup,/disabled/);
+    assert.match(markup,/Parent A/);
+  }
+});
+
+test('management lists and shared dropdown panels use responsive widths, logical alignment and bounded scrolling', () => {
+  const css = readFileSync(resolve(srcRoot,'app/globals.css'),'utf8');
+  const rules = selector => css.split(selector+' {').slice(1).map(chunk=>chunk.split('}')[0]).join(' ');
+  const panel = rules('.admin-select-panel');
+  assert.match(panel,/max-width:\s*calc\(100vw - /);
+  assert.match(panel,/max-height:/);
+  assert.match(panel,/overflow-y:\s*auto/);
+  assert.match(rules('.admin-select-option'),/text-align:\s*start/);
+  assert.match(rules('.admin-select-option[data-focus]'),/background:/);
+  assert.match(rules('.admin-select-option[data-selected]'),/font-weight:/);
+  assert.match(rules('.brand-list'),/grid-template-columns:\s*repeat\(auto-fit,/);
+  assert.doesNotMatch(rules('.brand-list'),/max-(width|inline-size):/);
+  assert.match(rules('.taxonomy-switch'),/min-block-size:\s*2\.75rem/);
 });
